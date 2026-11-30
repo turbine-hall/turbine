@@ -42,6 +42,8 @@ export function defaultConfig(projectRoot: string, name?: string): ProjectConfig
     },
     models: {
       defaultProfile: 'analysis',
+      // Default model until agent-authored assess/plan/review paths exist (decompose-only agent is opt-in).
+      authorship: 'model',
       profiles: {
         analysis: { provider: 'mock', model: 'mock-default', maxOutputTokens: 4000 },
         implementation: { provider: 'mock', model: 'mock-default', maxOutputTokens: 8000 },
@@ -77,6 +79,7 @@ export function defaultConfig(projectRoot: string, name?: string): ProjectConfig
     humanGates: {
       requirements: true,
       plan: true,
+      decomposition: true,
       codeReview: true,
       sqaAcceptance: true,
     },

@@ -53,6 +53,16 @@ describe('task board packets', () => {
     expect(stagesFor('ACCEPTED').every((stage) => stage.status === 'done')).toBe(true);
   });
 
+  it('marks Breakdown between Plan and Code for PLAN_APPROVED / DECOMPOSITION_*', () => {
+    const approved = stagesFor('PLAN_APPROVED');
+    expect(approved.find((s) => s.id === 'plan')?.status).toBe('done');
+    expect(approved.find((s) => s.id === 'breakdown')?.status).toBe('now');
+    expect(approved.find((s) => s.id === 'code')?.status).toBe('todo');
+    expect(stagesFor('DECOMPOSITION_REVIEW').find((s) => s.id === 'breakdown')?.status).toBe('now');
+    expect(stagesFor('IMPLEMENTING').find((s) => s.id === 'breakdown')?.status).toBe('done');
+    expect(stagesFor('IMPLEMENTING').find((s) => s.id === 'code')?.status).toBe('now');
+  });
+
   it('reads a task packet from the project', () => {
     const root = taskFixture('NEEDS_CLARIFICATION');
     const tasks = loadTasks(root);

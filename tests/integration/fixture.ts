@@ -33,6 +33,8 @@ export function tempProject(prefix: string, dirs: string[], checks = ['node lint
   const { paths } = initProject({ projectPath: dir, nonInteractive: true });
   const cfg = loadConfig(paths.configPath);
   cfg.quality.checks = checks;
+  // Integration tests use model authorship (mock getModel); matches new-project default.
+  cfg.models.authorship = 'model';
   // task-decomposer runs before execute and fail-closes without pr.create / git.branch.create.
   for (const cap of ['pr.create', 'git.branch.create'] as const) {
     if (!cfg.tools.allow.includes(cap)) cfg.tools.allow.push(cap);

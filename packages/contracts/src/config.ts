@@ -1,7 +1,13 @@
 import { z } from 'zod';
 
 /** Human gates that cannot be switched off in config; they are relaxed only through approved lane policies. */
-export const NON_DISABLEABLE_HUMAN_GATES = ['requirements', 'plan', 'codeReview', 'sqaAcceptance'] as const;
+export const NON_DISABLEABLE_HUMAN_GATES = [
+  'requirements',
+  'plan',
+  'decomposition',
+  'codeReview',
+  'sqaAcceptance',
+] as const;
 
 /** Hostname allow-list entry: labels and dots only (no scheme, path, or credentials). */
 const sandboxHostname = z
@@ -114,6 +120,12 @@ export const ProjectConfigSchema = z.object({
   }),
   models: z.object({
     defaultProfile: z.string().default('analysis'),
+    /**
+     * `agent` — Cursor/agent authors decompose (and later assess/plan/review) without getModel.
+     * `model` — engine calls configured model profiles (mock / openai-compatible).
+     * Default remains `model` until assess/plan/review agent paths land; set `agent` to opt in.
+     */
+    authorship: z.enum(['agent', 'model']).default('model'),
     profiles: z
       .record(
         z.string(),
@@ -260,6 +272,8 @@ export const ProjectConfigSchema = z.object({
        */
       requirements: z.boolean().default(true),
       plan: z.boolean().default(true),
+      /** Breakdown / task-decomposition approve before execute (agent-authored path). */
+      decomposition: z.boolean().default(true),
       codeReview: z.boolean().default(true),
       sqaAcceptance: z.boolean().default(true),
       /**
@@ -283,6 +297,7 @@ export const ProjectConfigSchema = z.object({
     .default({
       requirements: true,
       plan: true,
+      decomposition: true,
       codeReview: true,
       sqaAcceptance: true,
       requirePrApproval: false,

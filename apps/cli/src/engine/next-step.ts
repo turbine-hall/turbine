@@ -35,6 +35,8 @@ export const CONTEXT_READING_STATES: ReadonlySet<WorkState> = new Set<WorkState>
   'REQUIREMENTS_APPROVED',
   'PLANNING',
   'PLAN_APPROVED',
+  'DECOMPOSITION_REVIEW',
+  'DECOMPOSITION_APPROVED',
   'IMPLEMENTING',
   'CHANGES_REQUESTED',
 ]);
@@ -62,6 +64,8 @@ export function computeNextStep(input: {
   /** When true, omit brief section links — handoff sync could not prove they match HEAD. */
   briefUnavailable?: boolean;
   confirmToken?: string;
+  /** When `agent`, PLAN_APPROVED routes through Breakdown; `model` keeps sync/execute. */
+  authorship?: 'agent' | 'model';
 }): NextStep {
   const step = computeNextStepRaw(input);
   // Several legacy stage names now map to the same document; list each file once.
@@ -76,6 +80,7 @@ function computeNextStepRaw(input: {
   projectRoot: string;
   work: WorkPackage;
   defaultBaseBranch?: string;
+  authorship?: 'agent' | 'model';
   briefUnavailable?: boolean;
   confirmToken?: string;
 }): NextStep {
@@ -212,6 +217,30 @@ function computeNextStepRaw(input: {
       };
 
     case 'PLAN_APPROVED':
+      if (input.authorship === 'agent') {
+        return {
+          ...baseStep,
+          summary: 'Breakdown: agent-author DECOMPOSITION.md (ST* subtasks), then submit for human approval.',
+          who: 'agent',
+          doNow: `Write .turbine/tasks/<id>/DECOMPOSITION.md with ST* subtasks (no getModel). Then: turbine task decompose ${work.id}. Human approves Breakdown before execute.`,
+          commands: [`turbine task decompose ${work.id}`, next],
+          openFiles: [paths.status, ...contextFiles],
+          worktreePath: wt,
+          branch,
+          important: [
+            ...commonImportant,
+            `models.authorship=agent: do not call getModel for decompose — Cursor writes DECOMPOSITION.md.`,
+            `Worktrees/PRs fork from git.defaultBaseBranch (${base}) when PRs are opened.`,
+          ],
+          agentPlaybook: [
+            readFirst('implementing', knowledgeOk),
+            briefNote,
+            'Write DECOMPOSITION.md with ## ST1: Title blocks (Requirements / Files / description).',
+            'Run turbine task decompose <id> (no model call).',
+            'Tell the human the subtask count and each ST*; wait for Breakdown approve.',
+          ],
+        };
+      }
       return {
         ...baseStep,
         summary: 'Create supervised worktree handoff (decompose into small PRs from the configured base).',
@@ -231,6 +260,46 @@ function computeNextStepRaw(input: {
           briefNote,
           'Run turbine task sync <id> (execute).',
           'Tell the human the DECOMPOSITION.md subtask count and each ST* / PR url.',
+          'Read SPEC.md → Requirements and PLAN.md; follow the plan steps and file list.',
+          'Make all code changes in the worktree path.',
+          'Commit on the turbine/* branch in the worktree.',
+          'Tell human: main folder is still old until PR merge.',
+        ],
+      };
+
+    case 'DECOMPOSITION_REVIEW':
+      return {
+        ...baseStep,
+        summary: 'Human approves the task breakdown (ST* subtasks).',
+        who: 'human',
+        doNow: `Read DECOMPOSITION.md (subtask count / ST*), then approve: ${approve}`,
+        commands: [approve, next],
+        openFiles: [paths.status],
+        agentPlaybook: [
+          'Show ST* id/title/count from DECOMPOSITION.md.',
+          ...humanOnly,
+        ],
+      };
+
+    case 'DECOMPOSITION_APPROVED':
+      return {
+        ...baseStep,
+        summary: 'Breakdown approved — create supervised worktree and implement.',
+        who: 'either',
+        doNow: `Run sync (execute). Confirm git.defaultBaseBranch is ${base}. Implement ONLY in the worktree.`,
+        commands: [sync, next],
+        openFiles: [paths.status, ...contextFiles],
+        worktreePath: wt,
+        branch,
+        important: [
+          ...commonImportant,
+          `Worktrees/PRs fork from git.defaultBaseBranch (${base}), not the current checkout.`,
+          `Open DECOMPOSITION.md (subtask count) and ${paths.executionBrief}; cd into the worktree — not the main checkout.`,
+        ],
+        agentPlaybook: [
+          readFirst('implementing', knowledgeOk),
+          briefNote,
+          'Run turbine task sync <id> (execute).',
           'Read SPEC.md → Requirements and PLAN.md; follow the plan steps and file list.',
           'Make all code changes in the worktree path.',
           'Commit on the turbine/* branch in the worktree.',

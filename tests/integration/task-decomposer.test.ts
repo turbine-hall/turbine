@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadRoles } from '../../packages/core/src/roles.js';
@@ -106,6 +106,44 @@ describe('task-decomposer role', () => {
     expect(body).toContain('FR-001');
     expect(body).toContain('FR-002');
     expect(body).toContain('Change the exporter.');
+  });
+
+  it('agent authorship: DECOMPOSITION.md → review → approve → execute (no getModel)', async () => {
+    const dir = tempProject('turbine-decompose-agent-', dirs);
+    const engine = new Engine(openContext(dir));
+    engine.ctx.config.models.authorship = 'agent';
+    attachGithub(engine);
+    const work = await toPlanApproved(engine);
+
+    await expect(engine.execute(work.id)).rejects.toThrow(/Agent authorship/);
+
+    const mdPath = join(dir, '.turbine', 'tasks', work.id, 'DECOMPOSITION.md');
+    writeFileSync(
+      mdPath,
+      [
+        '# Decomposition',
+        '',
+        '## ST1: Export CSV',
+        'Requirements: FR-001',
+        'Files: src/export.ts',
+        'Implement the exporter.',
+        '',
+      ].join('\n'),
+    );
+    const submitted = engine.submitDecomposition(work.id);
+    expect(submitted.work.currentState).toBe('DECOMPOSITION_REVIEW');
+    expect(submitted.decomposition.subtasks.map((s) => s.id)).toEqual(['ST1']);
+
+    const art = engine.ctx.store.getLatestArtifact(work.id, 'task-decomposition')!;
+    const approved = engine.approveDecomposition(work.id, art.contentHash, 'lead');
+    expect(approved.work.currentState).toBe('DECOMPOSITION_APPROVED');
+
+    const executed = await engine.execute(work.id);
+    expect(executed.work.currentState).toBe('IMPLEMENTING');
+    const final = JSON.parse(
+      engine.ctx.store.getArtifactContent(engine.ctx.store.getLatestArtifact(work.id, 'task-decomposition')!.id),
+    ) as TaskDecomposition;
+    expect(final.subtasks[0]?.pr?.number).toBeTruthy();
   });
 
   it('runs before IMPLEMENTING, opens one PR per subtask with work id in the body', async () => {

@@ -151,12 +151,17 @@ import {
 } from './lane-pr.js';
 import {
   assertPrCreateAllowed,
+  authoredDecompositionFingerprint,
   decompositionCanResume,
   decompositionIsCurrent,
+  discardStagedDecomposition,
   normalizeDecomposition,
   openSubtaskPrs,
+  parseDecompositionMarkdown,
+  publishStagedDecomposition,
   renderDecompositionMarkdown,
   resolveDecomposerPrTarget,
+  stageDecompositionPacket,
   type TaskDecomposition,
   writeDecompositionPacket,
 } from './task-decomposer.js';
@@ -1508,7 +1513,7 @@ export class Engine {
     });
 
     // If previously approved, invalidate
-    if (['REQUIREMENTS_APPROVED', 'PLANNING', 'PLAN_REVIEW', 'PLAN_APPROVED', 'IMPLEMENTING', 'AI_REVIEW', 'HUMAN_CODE_REVIEW', 'VERIFYING', 'HUMAN_ACCEPTANCE'].includes(work.currentState)) {
+    if (['REQUIREMENTS_APPROVED', 'PLANNING', 'PLAN_REVIEW', 'PLAN_APPROVED', 'DECOMPOSITION_REVIEW', 'DECOMPOSITION_APPROVED', 'IMPLEMENTING', 'AI_REVIEW', 'HUMAN_CODE_REVIEW', 'VERIFYING', 'HUMAN_ACCEPTANCE'].includes(work.currentState)) {
       this.applyChangeImpact(work.id, 'requirements', prevSpec?.id ?? specArt.id, prevSpec?.contentHash ?? 'none', specArt.contentHash);
       work = this.ctx.store.getWork(work.id);
       if (work.currentState !== 'REQUIREMENTS_REVIEW' && work.currentState !== 'ASSESSING') {
@@ -1949,6 +1954,141 @@ export class Engine {
     return work;
   }
 
+  /** True when drafts (assess/plan/decompose/review) must be agent-authored — no getModel. */
+  agentAuthorship(): boolean {
+    return this.ctx.config.models.authorship === 'agent';
+  }
+
+  /**
+   * Agent-authored Breakdown: read DECOMPOSITION.md (no getModel), persist artifact, enter DECOMPOSITION_REVIEW.
+   * Subtask PRs still open on execute after human approve.
+   */
+  submitDecomposition(idOrAlias: string): {
+    work: WorkPackage;
+    decomposition: TaskDecomposition;
+    packetDir: string;
+  } {
+    let work = this.ctx.store.getWork(idOrAlias);
+    if (work.currentState !== 'PLAN_APPROVED' && work.currentState !== 'DECOMPOSITION_REVIEW') {
+      throw err(
+        'E_INVALID_TRANSITION',
+        `Cannot submit decomposition from ${work.currentState}; plan must be approved first`,
+      );
+    }
+    const plan = this.ctx.store.getLatestArtifact(work.id, 'plan');
+    const spec = this.ctx.store.getLatestArtifact(work.id, 'specification');
+    if (!plan || !spec) throw err('E_EEC_UNSATISFIED', 'Approved plan/spec required');
+    const mdPath = join(this.ctx.projectRoot, '.turbine', 'tasks', work.id, 'DECOMPOSITION.md');
+    if (!existsSync(mdPath)) {
+      throw err(
+        'E_NOT_FOUND',
+        `Write agent-authored breakdown at ${mdPath} (## ST1: Title …), then re-run decompose`,
+      );
+    }
+    const decomposition = parseDecompositionMarkdown(readFileSync(mdPath, 'utf8'), plan.contentHash);
+    this.publishDecompositionRecordAndPacket(work, decomposition, plan, spec, { completedEvent: false });
+    this.ctx.store.appendEvent({
+      workId: work.id,
+      type: 'task.decomposition-ready',
+      payload: {
+        subtaskCount: decomposition.subtasks.length,
+        subtaskIds: decomposition.subtasks.map((s) => s.id),
+        summary: decomposition.summary,
+        authorship: 'agent',
+      },
+    });
+    if (work.currentState === 'PLAN_APPROVED') {
+      work = transition(work, 'DECOMPOSITION_REVIEW');
+      this.ctx.store.saveWork(work);
+    }
+    this.render(work.id, [
+      `Breakdown ready: ${decomposition.subtasks.length} subtask(s) (${decomposition.subtasks.map((s) => s.id).join(', ')}). Waiting on human approve.`,
+    ]);
+    return { work, decomposition, packetDir: packetPaths(this.ctx.projectRoot, work.id).dir };
+  }
+
+  approveDecomposition(
+    idOrAlias: string,
+    revisionHash: string,
+    actorId: string,
+    presence = 'engine-api',
+  ): { work: WorkPackage; decision: Decision } {
+    let work = this.ctx.store.getWork(idOrAlias);
+    if (work.currentState !== 'DECOMPOSITION_REVIEW') {
+      throw err('E_INVALID_TRANSITION', `Cannot approve decomposition from ${work.currentState}`);
+    }
+    const art = this.ctx.store.getLatestArtifact(work.id, 'task-decomposition');
+    if (!art) throw err('E_NOT_FOUND', 'No task-decomposition artifact');
+    if (art.contentHash !== revisionHash) {
+      throw err('E_STALE_REVISION', `Expected ${art.contentHash}, got ${revisionHash}`);
+    }
+    const plan = this.ctx.store.getLatestArtifact(work.id, 'plan');
+    const planOk = this.ctx.store
+      .listDecisions(work.id)
+      .some(
+        (d) =>
+          d.gate === 'plan' &&
+          d.action === 'approve' &&
+          !d.invalidatedAt &&
+          !!plan &&
+          d.artifactHashes.includes(plan.contentHash),
+      );
+    if (!planOk) {
+      throw err('E_EEC_UNSATISFIED', 'Plan approval missing or not bound to the current plan');
+    }
+    const decision: Decision = {
+      id: createId('dec'),
+      workId: work.id,
+      gate: 'decomposition',
+      action: 'approve',
+      artifactIds: [art.id],
+      artifactHashes: [art.contentHash],
+      workRevision: work.currentRevision,
+      actorId,
+      actorType: 'human',
+      identityAssurance: 'local-attestation',
+      rationale: 'Local attestation — identity not independently verified',
+      decidedAt: now(),
+      presence,
+    };
+    work = transition(work, 'DECOMPOSITION_APPROVED');
+    this.ctx.store.transaction(() => {
+      this.ctx.store.saveDecision(decision);
+      this.ctx.store.saveWork(work);
+      this.ctx.store.appendEvent({
+        workId: work.id,
+        type: 'decomposition.approved',
+        payload: { decisionId: decision.id, hash: revisionHash },
+      });
+    });
+    this.render(work.id, ['Breakdown approved. Next: run execute, then work in the worktree.']);
+    return { work, decision };
+  }
+
+  rejectDecomposition(idOrAlias: string, reason: string, actorId: string): WorkPackage {
+    let work = this.ctx.store.getWork(idOrAlias);
+    const art = this.ctx.store.getLatestArtifact(work.id, 'task-decomposition');
+    const decision: Decision = {
+      id: createId('dec'),
+      workId: work.id,
+      gate: 'decomposition',
+      action: 'reject',
+      artifactIds: art ? [art.id] : [],
+      artifactHashes: art ? [art.contentHash] : [],
+      workRevision: work.currentRevision,
+      actorId,
+      actorType: 'human',
+      identityAssurance: 'local-attestation',
+      rationale: reason,
+      decidedAt: now(),
+    };
+    this.ctx.store.saveDecision(decision);
+    work = transition(work, 'PLAN_APPROVED');
+    this.ctx.store.saveWork(work);
+    this.render(work.id, [`Breakdown rejected by ${actorId}: ${reason}`]);
+    return work;
+  }
+
   applyChangeImpact(
     workId: string,
     changeKind: 'source' | 'requirements' | 'plan' | 'code' | 'tests',
@@ -2260,6 +2400,7 @@ export class Engine {
       defaultBaseBranch: baseBranch,
       briefUnavailable: !briefOk,
       confirmToken,
+      authorship: this.ctx.config.models.authorship,
     });
   }
 
@@ -2301,7 +2442,11 @@ export class Engine {
         `${input.workId} is ${current.currentState}, not ${input.startedState}; refusing stale execute completion`,
       );
     }
-    if (current.currentState !== 'PLAN_APPROVED' && current.currentState !== 'CHANGES_REQUESTED') {
+    if (
+      current.currentState !== 'PLAN_APPROVED' &&
+      current.currentState !== 'DECOMPOSITION_APPROVED' &&
+      current.currentState !== 'CHANGES_REQUESTED'
+    ) {
       throw err('E_INVALID_TRANSITION', `Cannot complete execute from ${current.currentState}`);
     }
     const plan = this.ctx.store.getLatestArtifact(current.id, 'plan');
@@ -2364,6 +2509,28 @@ export class Engine {
   }
 
   /**
+   * Stage DECOMPOSITION.md, persist the record, then publish by rename.
+   * On failure, discard the staged file so the previous packet (if any) remains intact.
+   */
+  private publishDecompositionRecordAndPacket(
+    work: WorkPackage,
+    decomposition: TaskDecomposition,
+    plan: Artifact,
+    spec: Artifact,
+    opts: { completedEvent: boolean },
+  ): void {
+    const markdown = renderDecompositionMarkdown(work, decomposition);
+    const { stagedPath, finalPath } = stageDecompositionPacket(this.ctx.projectRoot, work.id, markdown);
+    try {
+      this.persistDecompositionRecord(work, decomposition, plan, spec, opts);
+      publishStagedDecomposition(stagedPath, finalPath);
+    } catch (e) {
+      discardStagedDecomposition(stagedPath);
+      throw e;
+    }
+  }
+
+  /**
    * Run task-decomposer before IMPLEMENTING: produce small subtasks and open one PR each.
    * Fail-closed without pr.create. Idempotent / resumable on the current plan hash.
    */
@@ -2411,6 +2578,11 @@ export class Engine {
     let decomposition: TaskDecomposition;
     if (decompositionCanResume(existing, plan.contentHash)) {
       decomposition = existing;
+    } else if (this.agentAuthorship()) {
+      throw err(
+        'E_INVALID_CONFIG',
+        'Agent authorship: no getModel for decompose — write DECOMPOSITION.md and run turbine task decompose first',
+      );
     } else {
       this.checkBudget(work.id);
       const model = getModel(this.ctx.config.models.profiles.analysis?.model ?? 'mock-default');
@@ -2438,8 +2610,7 @@ export class Engine {
       }
       decomposition = normalizeDecomposition(modelContent, plan.contentHash);
       // Persist normalized subtasks before any remote PR writes so a failure can resume.
-      this.persistDecompositionRecord(work, decomposition, plan, spec, { completedEvent: false });
-      writeDecompositionPacket(this.ctx.projectRoot, work.id, renderDecompositionMarkdown(work, decomposition));
+      this.publishDecompositionRecordAndPacket(work, decomposition, plan, spec, { completedEvent: false });
     }
 
     this.assertExecuteStillOwns({ workId: work.id, ...ownership });
@@ -2464,15 +2635,13 @@ export class Engine {
         this.assertExecuteStillOwns({ workId: work.id, ...ownership });
       },
       persistProgress: (progress) => {
-        this.persistDecompositionRecord(work, progress, plan, spec, {
+        this.publishDecompositionRecordAndPacket(work, progress, plan, spec, {
           completedEvent: decompositionIsCurrent(progress, progress.planHash),
         });
-        writeDecompositionPacket(this.ctx.projectRoot, work.id, renderDecompositionMarkdown(work, progress));
       },
     });
 
-    this.persistDecompositionRecord(work, decomposition, plan, spec, { completedEvent: true });
-    writeDecompositionPacket(this.ctx.projectRoot, work.id, renderDecompositionMarkdown(work, decomposition));
+    this.publishDecompositionRecordAndPacket(work, decomposition, plan, spec, { completedEvent: true });
     return decomposition;
   }
 
@@ -2483,7 +2652,18 @@ export class Engine {
     openFile: string;
   }> {
     let work = this.ctx.store.getWork(idOrAlias);
-    if (work.currentState !== 'PLAN_APPROVED' && work.currentState !== 'CHANGES_REQUESTED') {
+    const agent = this.agentAuthorship();
+    if (agent) {
+      if (work.currentState === 'PLAN_APPROVED' || work.currentState === 'DECOMPOSITION_REVIEW') {
+        throw err(
+          'E_INVALID_TRANSITION',
+          `Agent authorship: write DECOMPOSITION.md, run turbine task decompose, and approve Breakdown before execute (state is ${work.currentState})`,
+        );
+      }
+      if (work.currentState !== 'DECOMPOSITION_APPROVED' && work.currentState !== 'CHANGES_REQUESTED') {
+        throw err('E_INVALID_TRANSITION', `Cannot execute from ${work.currentState}`);
+      }
+    } else if (work.currentState !== 'PLAN_APPROVED' && work.currentState !== 'CHANGES_REQUESTED') {
       throw err('E_INVALID_TRANSITION', `Cannot execute from ${work.currentState}`);
     }
     const plan = this.ctx.store.getLatestArtifact(work.id, 'plan');
@@ -2499,6 +2679,36 @@ export class Engine {
           d.artifactHashes.includes(plan.contentHash),
       );
     if (!planOk) throw err('E_STALE_REVISION', 'Current plan is not approved');
+    if (agent && work.currentState === 'DECOMPOSITION_APPROVED') {
+      const decompArt = this.ctx.store.getLatestArtifact(work.id, 'task-decomposition');
+      let currentAuthored: string | undefined;
+      if (decompArt) {
+        try {
+          const current = JSON.parse(this.ctx.store.getArtifactContent(decompArt.id)) as TaskDecomposition;
+          currentAuthored = authoredDecompositionFingerprint(current);
+        } catch {
+          currentAuthored = undefined;
+        }
+      }
+      const decompOk =
+        !!decompArt &&
+        !!currentAuthored &&
+        this.ctx.store.listDecisions(work.id).some((d) => {
+          if (d.gate !== 'decomposition' || d.action !== 'approve' || d.invalidatedAt) return false;
+          // Exact artifact hash still valid (no PR progress yet).
+          if (d.artifactHashes.includes(decompArt.contentHash)) return true;
+          // PR/worktree progress rewrites the artifact; authored body must still match approval.
+          const approvedId = d.artifactIds[0];
+          if (!approvedId) return false;
+          try {
+            const approved = JSON.parse(this.ctx.store.getArtifactContent(approvedId)) as TaskDecomposition;
+            return authoredDecompositionFingerprint(approved) === currentAuthored;
+          } catch {
+            return false;
+          }
+        });
+      if (!decompOk) throw err('E_STALE_REVISION', 'Current decomposition is not approved');
+    }
 
     // Reuse existing worktrees (CHANGES_REQUESTED loop) or create them on first execute.
     // Budget applies only when this path will call the model (first execute); a model-free
@@ -3631,6 +3841,7 @@ export class Engine {
         projectRoot: this.ctx.projectRoot,
         work,
         defaultBaseBranch: this.gitDefaults().defaultBaseBranch,
+        authorship: this.ctx.config.models.authorship,
       }),
       notes: renderNotes,
       sourceText: source?.content.text ?? work.objective,
@@ -4931,7 +5142,31 @@ export class Engine {
       };
     }
 
-    if (work.currentState === 'PLAN_APPROVED' || work.currentState === 'CHANGES_REQUESTED') {
+    if (work.currentState === 'PLAN_APPROVED' && this.agentAuthorship()) {
+      // Do not auto-execute: agent must author DECOMPOSITION.md first.
+      return {
+        action: 'decompose.pending',
+        work,
+        detail: {
+          hint: `Write DECOMPOSITION.md then: turbine task decompose ${work.id}`,
+        },
+      };
+    }
+
+    if (
+      work.currentState === 'DECOMPOSITION_APPROVED' ||
+      ((work.currentState === 'PLAN_APPROVED' || work.currentState === 'CHANGES_REQUESTED') &&
+        !this.agentAuthorship())
+    ) {
+      const executed = await this.execute(work.id);
+      return {
+        action: 'execute',
+        work: executed.work,
+        detail: { packetDir: executed.packetDir, openFile: executed.openFile, result: executed.result },
+      };
+    }
+
+    if (work.currentState === 'CHANGES_REQUESTED' && this.agentAuthorship()) {
       const executed = await this.execute(work.id);
       return {
         action: 'execute',
@@ -4994,7 +5229,7 @@ export class Engine {
   /** What a human is being asked to approve right now (shown before confirmation). */
   pendingApproval(idOrAlias: string): {
     work: WorkPackage;
-    gate: 'requirements' | 'plan' | 'code-review' | 'acceptance';
+    gate: 'requirements' | 'plan' | 'decomposition' | 'code-review' | 'acceptance';
     subject: string;
     confirmToken: string;
     openFile: string;
@@ -5038,6 +5273,35 @@ export class Engine {
         const plan = this.ctx.store.getLatestArtifact(work.id, 'plan');
         if (!plan) throw err('E_NOT_FOUND', 'No plan artifact');
         return { work, gate: 'plan', subject: plan.contentHash, confirmToken: token(plan.contentHash), openFile: paths.plan };
+      }
+      case 'DECOMPOSITION_REVIEW': {
+        const art = this.ctx.store.getLatestArtifact(work.id, 'task-decomposition');
+        if (!art) throw err('E_NOT_FOUND', 'No task-decomposition artifact');
+        let stored: TaskDecomposition;
+        try {
+          stored = JSON.parse(this.ctx.store.getArtifactContent(art.id)) as TaskDecomposition;
+        } catch {
+          throw err('E_NOT_FOUND', 'Stored task-decomposition artifact is unreadable');
+        }
+        const decompPath = join(this.ctx.projectRoot, '.turbine', 'tasks', work.id, 'DECOMPOSITION.md');
+        if (existsSync(decompPath)) {
+          const onDisk = parseDecompositionMarkdown(readFileSync(decompPath, 'utf8'), stored.planHash);
+          if (authoredDecompositionFingerprint(onDisk) !== authoredDecompositionFingerprint(stored)) {
+            throw err(
+              'E_STALE_REVISION',
+              `DECOMPOSITION.md differs from the stored breakdown (hash ${art.contentHash}). Run: turbine task decompose ${work.id}`,
+            );
+          }
+        }
+        // Present the exact stored artifact so approval cannot drift from disk edits.
+        writeDecompositionPacket(this.ctx.projectRoot, work.id, renderDecompositionMarkdown(work, stored));
+        return {
+          work,
+          gate: 'decomposition',
+          subject: art.contentHash,
+          confirmToken: token(art.contentHash),
+          openFile: decompPath,
+        };
       }
       case 'HUMAN_CODE_REVIEW': {
         const head = this.currentCommit(work.id);
@@ -5110,6 +5374,10 @@ export class Engine {
         return input.action === 'approve'
           ? this.approvePlan(id, pending.subject, reviewer, input.presence)
           : { work: this.rejectPlan(id, input.reason || 'Rejected', reviewer) };
+      case 'decomposition':
+        return input.action === 'approve'
+          ? this.approveDecomposition(id, pending.subject, reviewer, input.presence)
+          : { work: this.rejectDecomposition(id, input.reason || 'Rejected', reviewer) };
       case 'code-review':
         if (input.action === 'approve') this.assertPrApproval(id, pending.subject);
         return this.humanReview(

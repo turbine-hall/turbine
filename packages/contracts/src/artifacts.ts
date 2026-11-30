@@ -44,7 +44,15 @@ export const DecisionSchema = z
     id: z.string(),
     workId: z.string(),
     /** `policy` = a human approving (or resuming) a lane policy; workId is then `policy:<name>`. */
-    gate: z.enum(['requirements', 'plan', 'code-review', 'sqa-acceptance', 'exception', 'policy']),
+    gate: z.enum([
+      'requirements',
+      'plan',
+      'decomposition',
+      'code-review',
+      'sqa-acceptance',
+      'exception',
+      'policy',
+    ]),
     action: z.enum(['approve', 'reject', 'request-changes']),
     artifactIds: z.array(z.string()),
     artifactHashes: z.array(z.string()),

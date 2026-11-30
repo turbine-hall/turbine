@@ -18,6 +18,10 @@ export const WorkStateSchema = z.enum([
   'PLANNING',
   'PLAN_REVIEW',
   'PLAN_APPROVED',
+  /** Agent/model breakdown awaiting human approval (board: Breakdown). */
+  'DECOMPOSITION_REVIEW',
+  /** Breakdown approved; execute/IMPLEMENTING may proceed. */
+  'DECOMPOSITION_APPROVED',
   'IMPLEMENTING',
   'AI_REVIEW',
   'HUMAN_CODE_REVIEW',

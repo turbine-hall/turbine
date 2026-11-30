@@ -1117,6 +1117,34 @@ task
   });
 
 task
+  .command('decompose')
+  .argument('<id>')
+  .option('--json')
+  .description(
+    'Submit agent-authored DECOMPOSITION.md (no getModel) and enter Breakdown review',
+  )
+  .action((id, opts) => {
+    try {
+      const engine = withEngine();
+      const result = engine.submitDecomposition(id);
+      printResult(
+        {
+          id: result.work.id,
+          state: result.work.currentState,
+          subtaskCount: result.decomposition.subtasks.length,
+          subtasks: result.decomposition.subtasks.map((s) => ({ id: s.id, title: s.title })),
+          packetDir: result.packetDir,
+          next: 'Human: turbine task approve <id> (Breakdown gate)',
+        },
+        !!opts.json,
+      );
+      engine.ctx.store.close();
+    } catch (e) {
+      handleError(e);
+    }
+  });
+
+task
   .command('execute')
   .argument('<id>')
   .option('--json')
@@ -1154,7 +1182,14 @@ task
       const work = engine.ctx.store.getWork(id);
       if (work.currentState === 'IMPORTED') printResult(await engine.assess(id), !!opts.json);
       else if (work.currentState === 'REQUIREMENTS_APPROVED') printResult(await engine.plan(id), !!opts.json);
-      else if (work.currentState === 'PLAN_APPROVED') printResult(await engine.execute(id), !!opts.json);
+      else if (work.currentState === 'PLAN_APPROVED' && engine.agentAuthorship()) {
+        printResult(engine.submitDecomposition(id), !!opts.json);
+      } else if (
+        work.currentState === 'PLAN_APPROVED' ||
+        work.currentState === 'DECOMPOSITION_APPROVED'
+      ) {
+        printResult(await engine.execute(id), !!opts.json);
+      }
       else if (work.currentState === 'AI_REVIEW') printResult(await engine.aiReview(id), !!opts.json);
       else if (work.currentState === 'VERIFYING') printResult(await engine.verify(id), !!opts.json);
       else printResult(engine.explain(id), !!opts.json);
