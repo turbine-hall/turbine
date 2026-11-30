@@ -15,7 +15,8 @@ export function git(cwd: string, ...args: string[]) {
 export function makeRepo(prefix: string, dirs: string[]): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
-  git(dir, 'init', '-q');
+  // Explicit `main` so resolveBaseCommit(git.defaultBaseBranch) finds refs/heads/main.
+  git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'user.name', 'Test');
   writeFileSync(join(dir, 'README.md'), '# fixture\n');
@@ -32,6 +33,10 @@ export function tempProject(prefix: string, dirs: string[], checks = ['node lint
   const { paths } = initProject({ projectPath: dir, nonInteractive: true });
   const cfg = loadConfig(paths.configPath);
   cfg.quality.checks = checks;
+  // task-decomposer runs before execute and fail-closes without pr.create / git.branch.create.
+  for (const cap of ['pr.create', 'git.branch.create'] as const) {
+    if (!cfg.tools.allow.includes(cap)) cfg.tools.allow.push(cap);
+  }
   saveConfig(paths.configPath, cfg);
   return dir;
 }

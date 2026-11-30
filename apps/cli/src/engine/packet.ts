@@ -115,7 +115,21 @@ export function decisionBlock(input: {
   date?: string;
   notes?: string;
   contentHash?: string;
+  /** Set when an approved lane policy passed the gate: rendered as a policy pass, never as an approval. */
+  policy?: { name: string; approvedBy?: string; approvedOn?: string };
 }): string {
+  if (input.policy && input.approved === true) {
+    const by = input.policy.approvedBy ? `\`${input.policy.approvedBy}\`` : '(approval record unreadable)';
+    const on = input.policy.approvedOn ? `\`${input.policy.approvedOn}\`` : '(unknown date)';
+    const lines = [
+      `- Gate: ${input.gate}`,
+      '- Status: **PASSED BY POLICY**',
+      `- Passed by policy \`${input.policy.name}\` (approved by ${by} on ${on})`,
+      `- Date: ${input.date ?? new Date().toISOString().slice(0, 10)}`,
+    ];
+    if (input.contentHash) lines.push(`- Revision: \`${input.contentHash}\``);
+    return lines.join('\n');
+  }
   const status = input.approved === true ? 'APPROVED' : input.approved === false ? 'REJECTED' : 'PENDING';
   const lines = [`- Gate: ${input.gate}`, `- Status: **${status}**`];
   if (input.approved !== undefined) {
@@ -132,10 +146,16 @@ export function parseDecision(markdown: string): { approved: boolean | null } {
   return { approved: raw === 'yes' ? true : raw === 'no' ? false : null };
 }
 
+/**
+ * Body of a `## Heading` section. Uses the *last* matching heading so content under
+ * `## Original request` (which may quote user markdown) cannot supply Requirements /
+ * Open questions / Context / Non-goals.
+ */
 export function sectionBody(markdown: string, heading: string): string {
-  const re = new RegExp(`^##\\s+${heading}[^\\n]*$`, 'im');
-  const match = re.exec(markdown);
-  if (!match) return '';
+  const re = new RegExp(`^##\\s+${heading}[^\\n]*$`, 'gim');
+  const matches = [...markdown.matchAll(re)];
+  const match = matches[matches.length - 1];
+  if (!match || match.index === undefined) return '';
   const rest = markdown.slice(match.index + match[0].length);
   const next = rest.search(/^##\s+/m);
   return (next === -1 ? rest : rest.slice(0, next)).trim();

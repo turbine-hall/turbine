@@ -53,6 +53,7 @@ export type PacketData = {
   implemented: boolean;
   changeFacts: RepoFacts[];
   review?: ReviewResult;
+  dualReviews?: ReviewResult[];
   runs?: CheckRun[];
   decisions: Decision[];
   gate?: GateDecision;
@@ -63,6 +64,10 @@ export type PacketData = {
   contextFile?: boolean;
   /** Token/model usage from role_runs + usage_records (generated; never hand-edited). */
   usage?: UsageSummary;
+  /** Policy decision id → the human who approved that policy, and when. */
+  policyApprovals?: Record<string, { by: string; on: string }>;
+  /** Set when the task fell back from the autonomous lane to the human flow. */
+  laneFallback?: { gate: string; reasons: string[]; at: string };
 };
 
 function renderUsageSection(usage: UsageSummary | undefined): string[] {
@@ -101,8 +106,8 @@ function latestDecision(decisions: Decision[], gate: Decision['gate']): Decision
     .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt))[0];
 }
 
-function decisionFor(decisions: Decision[], gate: Decision['gate'], label: string, revision?: string): string {
-  const d = latestDecision(decisions, gate);
+function decisionFor(data: PacketData, gate: Decision['gate'], label: string, revision?: string): string {
+  const d = latestDecision(data.decisions, gate);
   const bound = d && revision && !(d.artifactHashes.includes(revision) || d.commitSha === revision) ? undefined : d;
   return [
     `### ${label}`,
@@ -114,6 +119,10 @@ function decisionFor(decisions: Decision[], gate: Decision['gate'], label: strin
       date: bound?.decidedAt.slice(0, 10),
       notes: bound?.rationale && !/^Local attestation/.test(bound.rationale) ? bound.rationale : undefined,
       contentHash: revision,
+      policy:
+        bound?.actorType === 'policy' && bound.policyId
+          ? { name: bound.policyId, approvedBy: data.policyApprovals?.[bound.id]?.by, approvedOn: data.policyApprovals?.[bound.id]?.on }
+          : undefined,
     }),
   ].join('\n');
 }
@@ -185,6 +194,18 @@ export function renderStatus(d: PacketData): string {
     gateFlow(d.work.currentState),
   ];
   if (d.notes.length) lines.push('', '## What just happened', '', ...d.notes.map((n) => `- ${n}`));
+  if (d.laneFallback && d.work.currentState !== 'ACCEPTED') {
+    lines.push(
+      '',
+      '## Autonomous lane: a human decides',
+      '',
+      `At the ${d.laneFallback.gate} gate (${d.laneFallback.at.slice(0, 10)}) no approved lane policy could pass this task:`,
+      '',
+      ...capped(d.laneFallback.reasons, 8, (r) => `- ${esc(r)}`, 'see `turbine task history`'),
+      '',
+      `_The task stays in the human flow. A human may put it back in the lane with \`turbine task lane ${d.work.id} --retry\`._`,
+    );
+  }
   const blocking = d.analysis.filter((a) => a.severity === 'CRITICAL' || a.severity === 'HIGH');
   if (blocking.length) {
     lines.push('', '## Problems to fix', '', '| Severity | Where | Problem |', '|---|---|---|');
@@ -233,9 +254,16 @@ function requirementLine(r: AcceptanceCriterion): string {
   return `- **${r.id}** (${r.priority ?? 'P1'}, ${r.kind}): ${r.statement}`;
 }
 
+/** Neutralize ATX headings in the embedded request so they cannot match sectionBody(^## ). */
+function renderOriginalRequestBody(text: string): string {
+  const raw = text.trim().slice(0, 4000) || '_None_';
+  return raw.replace(/^(\s{0,3})(#{1,6}\s)/gm, '$1\\$2');
+}
+
 export function renderSpec(d: PacketData): string {
   const cap = LIST_CAP[d.track];
   const w = d.work;
+  const reqs = w.acceptanceCriteria;
   const lines = [
     `# Spec — ${w.title}`,
     '',
@@ -243,13 +271,19 @@ export function renderSpec(d: PacketData): string {
     '',
   ];
   if (d.spec?.data.summary) lines.push(`> ${d.spec.data.summary}`, '');
+
+  // Task-specific content first: what was asked, then the FR list a developer reads to build.
   lines.push(
-    '## Requirements',
+    '## Original request',
+    '',
+    renderOriginalRequestBody(d.sourceText),
+    '',
+    `## Requirements (${reqs.length})`,
     '',
     '_P0 = must work to accept · P1 = should · P2 = nice to have. Edit lines in this format, then run `turbine task sync`:_',
     '_`- **FR-001** (P0, behavioral): WHEN … THE SYSTEM SHALL …`_',
     '',
-    ...(w.acceptanceCriteria.length ? w.acceptanceCriteria.map(requirementLine) : ['- _None yet_']),
+    ...(reqs.length ? reqs.map(requirementLine) : ['- _None yet_']),
     '',
     '## Open questions',
     '',
@@ -258,27 +292,38 @@ export function renderSpec(d: PacketData): string {
     lines.push('_These block approval. Answer by appending `→ Answer: …` to the line, then `turbine task sync`._', '');
     w.unknowns.forEach((q, i) => lines.push(`- **Q${i + 1}**: ${q}`));
   } else lines.push('- _None_');
-  lines.push('', '## Context', '');
-  const factLines = capped(d.facts, cap, (f) => `- ✅ Verified — ${f.text} _(${f.source})_`, 'see evidence/assessment.json');
-  const assumptionLines = w.assumptions.map((a) => (a.startsWith('Decided: ') ? `- 🟡 Decided — ${a.slice(9)}` : `- 🟡 Assumption — ${a}`));
-  lines.push(...(factLines.length || assumptionLines.length ? [...factLines, ...assumptionLines] : ['- _None_']));
-  lines.push('', '## Non-goals', '', ...(w.nonGoals.length ? w.nonGoals.map((n) => `- ${n}`) : ['- _None_']));
+
   const items = d.spec?.data.requestItems ?? [];
   if (items.length) {
     const cov = new Map((d.spec?.data.requestCoverage ?? []).map((c) => [c.itemId, c]));
-    const ids = new Set(w.acceptanceCriteria.map((r) => r.id));
+    const ids = new Set(reqs.map((r) => r.id));
     lines.push('', '## Request coverage', '', '_Every line of the original request, and where it went. ⚠️ = dropped._', '', '| # | Request item | Covered by |', '|---|---|---|');
     for (const it of items) {
       const c = cov.get(it.id);
-      const reqs = (c?.requirementIds ?? []).filter((x) => ids.has(x));
-      const where = reqs.length ? reqs.join(', ') : c?.nonGoal ? `non-goal: ${esc(c.nonGoal)}` : c?.question ? `question: ${esc(c.question)}` : '⚠️ **not covered**';
+      const mapped = (c?.requirementIds ?? []).filter((x) => ids.has(x));
+      const where = mapped.length ? mapped.join(', ') : c?.nonGoal ? `non-goal: ${esc(c.nonGoal)}` : c?.question ? `question: ${esc(c.question)}` : '⚠️ **not covered**';
       lines.push(`| ${it.id} | ${esc(it.text.length > 110 ? `${it.text.slice(0, 107)}…` : it.text)} | ${where} |`);
     }
   }
+
+  lines.push('', '## Non-goals', '', ...(w.nonGoals.length ? w.nonGoals.map((n) => `- ${n}`) : ['- _None_']));
+
   if (d.track !== 'trivial' && d.spec) {
     const flow = userFlowDiagram(d.spec.data.userFlow);
     if (flow) lines.push('', '## User flow', '', flow);
   }
+
+  // Project facts / assumptions are often generic; keep the heading for lint/parse, fold the list.
+  const factLines = capped(d.facts, cap, (f) => `- ✅ Verified — ${f.text} _(${f.source})_`, 'see evidence/assessment.json');
+  const assumptionLines = w.assumptions.map((a) => (a.startsWith('Decided: ') ? `- 🟡 Decided — ${a.slice(9)}` : `- 🟡 Assumption — ${a}`));
+  const contextBody = factLines.length || assumptionLines.length ? [...factLines, ...assumptionLines] : ['- _None_'];
+  lines.push('', '## Context', '', '_Project facts and assumptions (often shared across tasks)._', '');
+  if (contextBody.length > 4) {
+    lines.push('<details><summary>Verified facts & assumptions</summary>', '', ...contextBody, '', '</details>');
+  } else {
+    lines.push(...contextBody);
+  }
+
   if (d.plan) {
     const p = d.plan.data;
     lines.push('', '## Plan', '');
@@ -311,10 +356,9 @@ export function renderSpec(d: PacketData): string {
     '',
     DECIDE_HINT,
     '',
-    decisionFor(d.decisions, 'requirements', 'Requirements', d.spec?.hash),
+    decisionFor(d, 'requirements', 'Requirements', d.spec?.hash),
   );
-  if (d.plan) lines.push('', decisionFor(d.decisions, 'plan', 'Plan', d.plan.hash));
-  lines.push('', '<details><summary>Original request</summary>', '', d.sourceText.trim().slice(0, 4000), '', '</details>');
+  if (d.plan) lines.push('', decisionFor(d, 'plan', 'Plan', d.plan.hash));
   return lines.join('\n');
 }
 
@@ -400,6 +444,32 @@ export function renderReview(d: PacketData, previousChecks: AcceptanceCheck[]): 
       lines.push('', '</details>');
     }
   }
+  const dual = (d.dualReviews ?? []).filter((review) => review.changeSetId === d.changeSetId && review.reviewer);
+  if (dual.length) {
+    lines.push(
+      '',
+      '### Autonomous dual review',
+      '',
+      '_Each reviewer ran every selected lens on this exact change set. These are evidence for a policy decision, not approvals._',
+      '',
+      '| Reviewer 1 | Reviewer 2 |',
+      '|---|---|',
+    );
+    const cells = [0, 1].map((index) => {
+      const review = dual[index];
+      if (!review) return '**Incomplete** — no parseable review was recorded.';
+      const findings = review.findings.length
+        ? review.findings.map((finding) => `${SEVERITY_ICON[finding.severity] ?? finding.severity} ${esc(finding.claim)}`).join('<br>')
+        : 'No kept findings';
+      return [
+        `**${esc(review.reviewer!.profile)}**`,
+        `\`${esc(review.reviewer!.provider)}/${esc(review.reviewer!.model)}\``,
+        review.disposition === 'no-blocking-findings' ? '**No blocking findings**' : '**⚠️ Needs attention**',
+        findings,
+      ].join('<br>');
+    });
+    lines.push(`| ${cells[0]} | ${cells[1]} |`);
+  }
   const codeFindings = d.analysis.filter((a) => a.gate === 'code-review');
   if (codeFindings.length) {
     lines.push('', '**Consistency checks (deterministic):**', '', ...codeFindings.map((a) => `- ${a.severity}: ${a.message}`));
@@ -449,9 +519,9 @@ export function renderReview(d: PacketData, previousChecks: AcceptanceCheck[]): 
     '',
     DECIDE_HINT,
     '',
-    decisionFor(d.decisions, 'code-review', 'Code review', d.changeSetId),
+    decisionFor(d, 'code-review', 'Code review', d.changeSetId),
     '',
-    decisionFor(d.decisions, 'sqa-acceptance', 'Acceptance', d.changeSetId),
+    decisionFor(d, 'sqa-acceptance', 'Acceptance', d.changeSetId),
   );
   if (d.evidenceFiles.length) lines.push('', `Raw evidence: ${d.evidenceFiles.map((f) => `[${f}](evidence/${f})`).join(' · ')}`);
   return lines.join('\n');
