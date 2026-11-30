@@ -114,6 +114,96 @@ export function normalizeDecomposition(content: unknown, planHash: string): Task
   };
 }
 
+/**
+ * Parse agent-authored DECOMPOSITION.md into a TaskDecomposition.
+ * Accepts either the engine-rendered table form or a simple:
+ *
+ * ## ST1: Title
+ * Requirements: FR-001, FR-002
+ * Files: a.ts, b.ts
+ * Description text…
+ */
+export function parseDecompositionMarkdown(markdown: string, planHash: string): TaskDecomposition {
+  const text = markdown.replace(/\r\n/g, '\n');
+  const summaryMatch = text.match(/^##?\s*Summary\s*\n+([\s\S]*?)(?=\n##\s|\n###\s|\n\| Subtask |\n*$)/m);
+  const summaryFromHeading = summaryMatch?.[1]?.trim();
+  const proseSummary = [...text.matchAll(/^([^\n|#][^\n]*)\n/gm)]
+    .map((m) => m[1]!.trim())
+    .find((line) => line && !line.startsWith('Parent task:') && !line.startsWith('**Subtasks:'));
+  const summary = summaryFromHeading || proseSummary || 'Task decomposition';
+
+  const fromHeadings: Array<Record<string, unknown>> = [];
+  const headingRe = /^##+\s+(ST\d+)\s*:\s*(.+)$/gim;
+  const matches = [...text.matchAll(headingRe)];
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i]!;
+    const start = m.index! + m[0].length;
+    const end = i + 1 < matches.length ? matches[i + 1]!.index! : text.length;
+    const body = text.slice(start, end).trim();
+    const reqLine = body.match(/^Requirements:\s*(.+)$/im)?.[1] ?? '';
+    const filesLine = body.match(/^Files:\s*(.+)$/im)?.[1] ?? '';
+    const branchLine = body.match(/^Branch:\s*`?([^`\n]+)`?\s*$/im)?.[1]?.trim();
+    const desc = body
+      .split('\n')
+      .filter((line) => !/^(Requirements|Files|Branch):/i.test(line.trim()))
+      .join('\n')
+      .trim();
+    fromHeadings.push({
+      id: m[1]!.trim(),
+      title: m[2]!.trim(),
+      description: desc || m[2]!.trim(),
+      requirementIds: reqLine
+        .split(/[, ]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      files: filesLine
+        .split(/[, ]+/)
+        .map((s) => s.replace(/`/g, '').trim())
+        .filter(Boolean),
+      branchName: branchLine,
+    });
+  }
+
+  if (fromHeadings.length > 0) {
+    return normalizeDecomposition({ summary, subtasks: fromHeadings }, planHash);
+  }
+
+  // Fallback: table rows | ST1 | Title | FR-001, FR-002 | ...
+  const tableRows: Array<Record<string, unknown>> = [];
+  for (const line of text.split('\n')) {
+    const row = line.match(/^\|\s*(ST\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|/);
+    if (!row) continue;
+    const id = row[1]!.trim();
+    const title = row[2]!.trim();
+    const reqs = row[3]!.trim();
+    if (reqs === 'Requirements' || id === 'Subtask') continue;
+    const detail = text.match(new RegExp(`###\\s*${id}:[\\s\\S]*?(?=###\\s*ST|$)`, 'i'))?.[0] ?? '';
+    const desc =
+      detail
+        .split('\n')
+        .slice(1)
+        .filter((l) => l.trim() && !l.startsWith('Files:') && !l.startsWith('Branch:'))
+        .join('\n')
+        .trim() || title;
+    const files =
+      detail
+        .match(/Files:\s*(.+)/i)?.[1]
+        ?.split(/[, ]+/)
+        .map((s) => s.replace(/`/g, '').trim())
+        .filter(Boolean) ?? [];
+    const branchName = detail.match(/Branch:\s*`?([^`\n]+)`?/i)?.[1]?.trim();
+    tableRows.push({
+      id,
+      title,
+      description: desc,
+      requirementIds: reqs === '—' ? [] : reqs.split(/[, ]+/).map((s) => s.trim()).filter(Boolean),
+      files,
+      branchName,
+    });
+  }
+  return normalizeDecomposition({ summary, subtasks: tableRows }, planHash);
+}
+
 export function renderDecompositionMarkdown(work: WorkPackage, decomposition: TaskDecomposition): string {
   const count = decomposition.subtasks.length;
   const lines = [

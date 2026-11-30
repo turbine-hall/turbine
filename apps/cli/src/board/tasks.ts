@@ -35,7 +35,12 @@ const STAGES: Array<{ id: string; name: string; states: string[] }> = [
   { id: 'req', name: 'Request', states: ['IMPORTED', 'ASSESSING'] },
   { id: 'spec', name: 'Requirements', states: ['NEEDS_CLARIFICATION', 'REQUIREMENTS_REVIEW'] },
   { id: 'plan', name: 'Plan', states: ['REQUIREMENTS_APPROVED', 'PLANNING', 'PLAN_REVIEW'] },
-  { id: 'code', name: 'Code', states: ['PLAN_APPROVED', 'IMPLEMENTING', 'CHANGES_REQUESTED'] },
+  {
+    id: 'breakdown',
+    name: 'Breakdown',
+    states: ['PLAN_APPROVED', 'DECOMPOSITION_REVIEW', 'DECOMPOSITION_APPROVED'],
+  },
+  { id: 'code', name: 'Code', states: ['IMPLEMENTING', 'CHANGES_REQUESTED'] },
   { id: 'review', name: 'Code review', states: ['AI_REVIEW', 'HUMAN_CODE_REVIEW'] },
   { id: 'checks', name: 'Checks', states: ['VERIFYING'] },
   { id: 'accept', name: 'Acceptance', states: ['HUMAN_ACCEPTANCE'] },
