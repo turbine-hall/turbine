@@ -121,9 +121,9 @@ export const ProjectConfigSchema = z.object({
   models: z.object({
     defaultProfile: z.string().default('analysis'),
     /**
-     * `agent` — Cursor/agent authors assess/plan/decompose/review artifacts (no getModel).
-     * `model` — engine calls configured model profiles (mock / openai-compatible). Default for
-     * existing projects and tests; new `turbine init` sets `agent`.
+     * `agent` — Cursor/agent authors decompose (and later assess/plan/review) without getModel.
+     * `model` — engine calls configured model profiles (mock / openai-compatible).
+     * Default remains `model` until assess/plan/review agent paths land; set `agent` to opt in.
      */
     authorship: z.enum(['agent', 'model']).default('model'),
     profiles: z

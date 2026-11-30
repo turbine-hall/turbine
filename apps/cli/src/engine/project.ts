@@ -42,8 +42,8 @@ export function defaultConfig(projectRoot: string, name?: string): ProjectConfig
     },
     models: {
       defaultProfile: 'analysis',
-      // New projects: Cursor/agent authors drafts (no getModel). Existing YAML without this stays `model`.
-      authorship: 'agent',
+      // Default model until agent-authored assess/plan/review paths exist (decompose-only agent is opt-in).
+      authorship: 'model',
       profiles: {
         analysis: { provider: 'mock', model: 'mock-default', maxOutputTokens: 4000 },
         implementation: { provider: 'mock', model: 'mock-default', maxOutputTokens: 8000 },

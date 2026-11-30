@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { diffStat, resolveBaseCommit } from '@turbine-hall/turbine-adapter-git';
-import { createId, err, type WorkPackage } from '@turbine-hall/turbine-contracts';
+import { contentHash, createId, err, type WorkPackage } from '@turbine-hall/turbine-contracts';
 import type { Capability, ToolAdapter } from '@turbine-hall/turbine-tools';
 import { configAllows, type LanePrTarget } from './lane-pr.js';
 
@@ -115,6 +115,24 @@ export function normalizeDecomposition(content: unknown, planHash: string): Task
 }
 
 /**
+ * Authored body fingerprint — excludes PR progress so approval survives resume persist.
+ */
+export function authoredDecompositionFingerprint(d: TaskDecomposition): string {
+  return contentHash({
+    planHash: d.planHash,
+    summary: d.summary,
+    subtasks: d.subtasks.map(({ id, title, description, requirementIds, files, branchName }) => ({
+      id,
+      title,
+      description,
+      requirementIds,
+      files,
+      branchName,
+    })),
+  });
+}
+
+/**
  * Parse agent-authored DECOMPOSITION.md into a TaskDecomposition.
  * Accepts either the engine-rendered table form or a simple:
  *
@@ -131,6 +149,43 @@ export function parseDecompositionMarkdown(markdown: string, planHash: string): 
     .map((m) => m[1]!.trim())
     .find((line) => line && !line.startsWith('Parent task:') && !line.startsWith('**Subtasks:'));
   const summary = summaryFromHeading || proseSummary || 'Task decomposition';
+
+  // Prefer the rendered table when present so ### detail headings do not drop Requirements.
+  const tableRows: Array<Record<string, unknown>> = [];
+  for (const line of text.split('\n')) {
+    const row = line.match(/^\|\s*(ST\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|/);
+    if (!row) continue;
+    const id = row[1]!.trim();
+    const title = row[2]!.trim();
+    const reqs = row[3]!.trim();
+    if (reqs === 'Requirements' || id === 'Subtask') continue;
+    const detail = text.match(new RegExp(`###\\s*${id}:[\\s\\S]*?(?=###\\s*ST|$)`, 'i'))?.[0] ?? '';
+    const desc =
+      detail
+        .split('\n')
+        .slice(1)
+        .filter((l) => l.trim() && !l.startsWith('Files:') && !l.startsWith('Branch:'))
+        .join('\n')
+        .trim() || title;
+    const files =
+      detail
+        .match(/Files:\s*(.+)/i)?.[1]
+        ?.split(/[, ]+/)
+        .map((s) => s.replace(/`/g, '').trim())
+        .filter(Boolean) ?? [];
+    const branchName = detail.match(/Branch:\s*`?([^`\n]+)`?/i)?.[1]?.trim();
+    tableRows.push({
+      id,
+      title,
+      description: desc,
+      requirementIds: reqs === '—' ? [] : reqs.split(/[, ]+/).map((s) => s.trim()).filter(Boolean),
+      files,
+      branchName,
+    });
+  }
+  if (tableRows.length > 0) {
+    return normalizeDecomposition({ summary, subtasks: tableRows }, planHash);
+  }
 
   const fromHeadings: Array<Record<string, unknown>> = [];
   const headingRe = /^##+\s+(ST\d+)\s*:\s*(.+)$/gim;
@@ -164,44 +219,7 @@ export function parseDecompositionMarkdown(markdown: string, planHash: string): 
     });
   }
 
-  if (fromHeadings.length > 0) {
-    return normalizeDecomposition({ summary, subtasks: fromHeadings }, planHash);
-  }
-
-  // Fallback: table rows | ST1 | Title | FR-001, FR-002 | ...
-  const tableRows: Array<Record<string, unknown>> = [];
-  for (const line of text.split('\n')) {
-    const row = line.match(/^\|\s*(ST\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|/);
-    if (!row) continue;
-    const id = row[1]!.trim();
-    const title = row[2]!.trim();
-    const reqs = row[3]!.trim();
-    if (reqs === 'Requirements' || id === 'Subtask') continue;
-    const detail = text.match(new RegExp(`###\\s*${id}:[\\s\\S]*?(?=###\\s*ST|$)`, 'i'))?.[0] ?? '';
-    const desc =
-      detail
-        .split('\n')
-        .slice(1)
-        .filter((l) => l.trim() && !l.startsWith('Files:') && !l.startsWith('Branch:'))
-        .join('\n')
-        .trim() || title;
-    const files =
-      detail
-        .match(/Files:\s*(.+)/i)?.[1]
-        ?.split(/[, ]+/)
-        .map((s) => s.replace(/`/g, '').trim())
-        .filter(Boolean) ?? [];
-    const branchName = detail.match(/Branch:\s*`?([^`\n]+)`?/i)?.[1]?.trim();
-    tableRows.push({
-      id,
-      title,
-      description: desc,
-      requirementIds: reqs === '—' ? [] : reqs.split(/[, ]+/).map((s) => s.trim()).filter(Boolean),
-      files,
-      branchName,
-    });
-  }
-  return normalizeDecomposition({ summary, subtasks: tableRows }, planHash);
+  return normalizeDecomposition({ summary, subtasks: fromHeadings }, planHash);
 }
 
 export function renderDecompositionMarkdown(work: WorkPackage, decomposition: TaskDecomposition): string {
@@ -461,10 +479,41 @@ export async function openSubtaskPrs(input: {
   return { ...input.decomposition, subtasks };
 }
 
+/** Stage rendered markdown next to DECOMPOSITION.md; rename publishes atomically. */
+export function stageDecompositionPacket(
+  projectRoot: string,
+  workId: string,
+  markdown: string,
+): { stagedPath: string; finalPath: string } {
+  const finalPath = join(projectRoot, '.turbine', 'tasks', workId, 'DECOMPOSITION.md');
+  mkdirSync(dirname(finalPath), { recursive: true });
+  const stagedPath = join(dirname(finalPath), `.DECOMPOSITION.md.${process.pid}.${Date.now()}.tmp`);
+  writeFileSync(stagedPath, markdown, 'utf8');
+  return { stagedPath, finalPath };
+}
+
+export function publishStagedDecomposition(stagedPath: string, finalPath: string): void {
+  renameSync(stagedPath, finalPath);
+}
+
+export function discardStagedDecomposition(stagedPath: string): void {
+  try {
+    unlinkSync(stagedPath);
+  } catch {
+    /* ignore missing staged file */
+  }
+}
+
+/** Atomic replace of DECOMPOSITION.md (stage → rename); previous file kept on failure. */
 export function writeDecompositionPacket(projectRoot: string, workId: string, markdown: string): string {
-  const path = join(projectRoot, '.turbine', 'tasks', workId, 'DECOMPOSITION.md');
-  writeFileSync(path, markdown, 'utf8');
-  return path;
+  const { stagedPath, finalPath } = stageDecompositionPacket(projectRoot, workId, markdown);
+  try {
+    publishStagedDecomposition(stagedPath, finalPath);
+  } catch (e) {
+    discardStagedDecomposition(stagedPath);
+    throw e;
+  }
+  return finalPath;
 }
 
 export function decompositionIsCurrent(
