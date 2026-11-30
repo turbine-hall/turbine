@@ -1,5 +1,11 @@
 # @turbine-hall/turbine-storage-sqlite
 
+## 0.6.2
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.6.2
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,5 +1,24 @@
 # @turbine-hall/turbine-cli
 
+## 0.6.2
+
+### Patch Changes
+
+- Agent-authored Breakdown gate: Cursor writes DECOMPOSITION.md, human approve before execute; atomic packet publish; authored-hash approval resume; parse round-trip keeps requirementIds.
+- @turbine-hall/turbine-adapter-git@0.6.2
+  - @turbine-hall/turbine-adapter-github@0.6.2
+  - @turbine-hall/turbine-adapter-jira@0.6.2
+  - @turbine-hall/turbine-adapter-tests@0.6.2
+  - @turbine-hall/turbine-contracts@0.6.2
+  - @turbine-hall/turbine-core@0.6.2
+  - @turbine-hall/turbine-evidence-contract@0.6.2
+  - @turbine-hall/turbine-executor@0.6.2
+  - @turbine-hall/turbine-lineage-impact@0.6.2
+  - @turbine-hall/turbine-models@0.6.2
+  - @turbine-hall/turbine-skills@0.6.2
+  - @turbine-hall/turbine-storage-sqlite@0.6.2
+  - @turbine-hall/turbine-tools@0.6.2
+
 ## 0.6.0
 
 ### Minor Changes

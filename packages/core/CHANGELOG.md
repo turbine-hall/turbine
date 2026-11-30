@@ -1,5 +1,13 @@
 # @turbine-hall/turbine-core
 
+## 0.6.2
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.6.2
+  - @turbine-hall/turbine-evidence-contract@0.6.2
+  - @turbine-hall/turbine-lineage-impact@0.6.2
+
 ## 0.6.0
 
 ### Minor Changes
