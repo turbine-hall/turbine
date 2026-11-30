@@ -278,9 +278,20 @@ export function writeAtomic(file: string, content: string): void {
  */
 const STAGE_TMP_NAME = /^\.\d+-\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
 const LOCK_TMP_NAME = /^\.publish\.lock\.\d+\.[0-9a-f-]+\.tmp$/i;
-const LOCK_STALE_NAME = /^\.publish\.lock\.stale\./;
+/** Recovery sidecars: `.publish.lock.stale.<recovering-pid>.<uuid>`. Group 1 is that pid. */
+const LOCK_STALE_NAME = /^\.publish\.lock\.stale\.(\d+)\./;
 /** Representative stage-temp path so ignore probes catch rules that only name snapshot.json / PROJECT.md. */
 const STAGE_TMP_PROBE = `.0-0-00000000-0000-0000-0000-000000000000.tmp`;
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0); // signal 0 only checks that the process exists
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
 
 /** Remove leftover publish temps from a prior crash. Never touches the live `.publish.lock`. */
 function removeStalePublishTemps(dir: string): void {
@@ -292,7 +303,10 @@ function removeStalePublishTemps(dir: string): void {
   }
   for (const name of names) {
     if (name === '.publish.lock') continue;
-    if (!STAGE_TMP_NAME.test(name) && !LOCK_TMP_NAME.test(name) && !LOCK_STALE_NAME.test(name)) continue;
+    const stale = LOCK_STALE_NAME.exec(name);
+    if (!STAGE_TMP_NAME.test(name) && !LOCK_TMP_NAME.test(name) && !stale) continue;
+    // A live recovering pid is still inspecting this sidecar; deleting it would race acquireLock.
+    if (stale && isAlive(Number(stale[1]))) continue;
     const abs = join(dir, name);
     try {
       if (!lstatSync(abs).isFile()) continue;
@@ -321,16 +335,6 @@ export function withContextPublishLock<T>(projectRoot: string, fn: () => T): T {
 
 /** @deprecated use withContextPublishLock */
 const withPublishLock = withContextPublishLock;
-
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0); // signal 0 only checks that the process exists
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
 
 /**
  * Create the lock with its owner's pid already inside. The pid is written to a private temp file first and
@@ -396,7 +400,24 @@ function acquireLock(lock: string): void {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw e;
     }
-    if (lstatSync(aside).ino !== owner.ino) {
+    let asideIno: number;
+    try {
+      asideIno = lstatSync(aside).ino;
+    } catch (e) {
+      // Inspection failed: restore the lock path when possible so it is not left absent while a
+      // publisher (or the next contender) still needs a coherent lock name.
+      try {
+        linkSync(aside, lock);
+      } catch {
+        /* aside already gone, or a new lock exists */
+      }
+      rmSync(aside, { force: true });
+      throw new Error(
+        `the publish lock sidecar could not be inspected during recovery (${(e as Error).message}); retry`,
+        { cause: e },
+      );
+    }
+    if (asideIno !== owner.ino) {
       try {
         linkSync(aside, lock); // restore the lock that was moved by mistake (fails if a new one already exists)
       } catch {
@@ -418,9 +439,11 @@ export class HeadMovedError extends Error {}
  * `stillCurrent` is asked, under the lock and after everything is rendered, whether the snapshot is still
  * the one for HEAD. If HEAD moved, nothing is published (the caller rebuilds for the new HEAD).
  *
- * PROJECT.md is re-read under the lock before staging and again before rename. If notes were saved
- * while the Facts section was rendered, the document is rebuilt from the new file instead of
- * overwriting those notes (same pattern as CONTEXT.md). `afterProjectRead` is for tests only.
+ * PROJECT.md is re-read under the lock before staging and again after `stillCurrent` (so a note
+ * saved while `repoHead()` runs is seen before rename). If notes were saved while the Facts
+ * section was rendered or while currency was checked, the document is rebuilt from the new file
+ * instead of overwriting those notes (same pattern as CONTEXT.md). `afterProjectRead` is for tests
+ * only. Reordering does not eliminate every concurrent-write race before `publish`.
  */
 export function writeContextFiles(
   projectRoot: string,
@@ -448,12 +471,13 @@ export function writeContextFiles(
       try {
         staged.push(stage(p.snapshot, `${JSON.stringify(s, null, 2)}\n`));
         staged.push(stage(p.project, project));
-        // Last check before rename: an editor can still save between the re-read and publish.
+        // Currency before the final PROJECT.md compare: work during stillCurrent (e.g. repoHead) is
+        // visible to the compare below, so those notes trigger a regenerate instead of a blind publish.
+        if (!stillCurrent()) throw new HeadMovedError('HEAD changed while the project context was being written; nothing was published. Run again.');
         if (readRegular(p.project) !== existing) {
           for (const t of staged) rmSync(t.tmp, { force: true });
           continue;
         }
-        if (!stillCurrent()) throw new HeadMovedError('HEAD changed while the project context was being written; nothing was published. Run again.');
       } catch (e) {
         for (const t of staged) rmSync(t.tmp, { force: true });
         throw e;

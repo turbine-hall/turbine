@@ -1584,6 +1584,27 @@ describe('review round 3 (PR #9): the second batch of review items stays closed'
       expect(out).toContain('<!-- turbine:facts begin');
     });
 
+    it('notes saved during the first stillCurrent() call trigger regenerate and are retained', () => {
+      const dir = newRepo(appFiles());
+      const s = buildSnapshot(dir, head(dir));
+      writeContextFiles(dir, s);
+      const project = contextPaths(dir).project;
+      writeFileSync(project, `${readFileSync(project, 'utf8')}\n## Notes\n\nseed before stillCurrent\n`);
+      let stillCurrentCalls = 0;
+      writeContextFiles(dir, s, () => {
+        stillCurrentCalls += 1;
+        if (stillCurrentCalls === 1) {
+          writeFileSync(project, `${readFileSync(project, 'utf8')}\nnote written during stillCurrent\n`);
+        }
+        return true;
+      });
+      const out = readFileSync(project, 'utf8');
+      expect(stillCurrentCalls).toBeGreaterThan(1);
+      expect(out).toContain('seed before stillCurrent');
+      expect(out).toContain('note written during stillCurrent');
+      expect(out).toContain('<!-- turbine:facts begin');
+    });
+
     it('PROJECT.md that keeps changing during regenerate is not replaced', () => {
       const dir = newRepo(appFiles());
       const s = buildSnapshot(dir, head(dir));
@@ -1610,13 +1631,18 @@ describe('review round 3 (PR #9): the second batch of review items stays closed'
       const staleStage = join(p.dir, '.12345-1700000000000-00000000-0000-0000-0000-000000000001.tmp');
       const staleLockTmp = join(p.dir, '.publish.lock.999999.00000000-0000-0000-0000-000000000002.tmp');
       const staleAside = join(p.dir, '.publish.lock.stale.999999.00000000-0000-0000-0000-000000000003');
+      // Sidecar owned by this live pid must not be cleaned while recovery could still inspect it.
+      const liveAside = join(p.dir, `.publish.lock.stale.${process.pid}.00000000-0000-0000-0000-000000000004`);
       writeFileSync(staleStage, 'leftover');
       writeFileSync(staleLockTmp, 'leftover');
       writeFileSync(staleAside, 'leftover');
+      writeFileSync(liveAside, 'in-flight recovery');
       writeContextFiles(dir, s);
       expect(existsSync(staleStage)).toBe(false);
       expect(existsSync(staleLockTmp)).toBe(false);
       expect(existsSync(staleAside)).toBe(false);
+      expect(existsSync(liveAside)).toBe(true);
+      rmSync(liveAside, { force: true });
       expect(readdirSync(p.dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
       // A rule that ignores only the two named outputs still fails the temp probe until context/ is last.
       writeFileSync(join(dir, '.turbine', '.gitignore'), 'context/snapshot.json\ncontext/PROJECT.md\n');
