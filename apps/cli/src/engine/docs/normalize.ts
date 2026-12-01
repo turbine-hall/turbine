@@ -48,6 +48,8 @@ export type NormalizedSpec = {
   userFlow: FlowStep[];
   requestItems: RequestItem[];
   requestCoverage: RequestCoverage[];
+  /** Architect-style spec sections 1–10 from core/write-specification. */
+  architect?: Record<string, unknown>;
 };
 
 const EMPTY_REQUEST_BODY = /^\(No body provided\)$/i;
@@ -255,6 +257,10 @@ export function normalizeSpec(raw: unknown, fallbackRequirements: AcceptanceCrit
       question: str(c.question) || undefined,
     };
   }).filter((c) => c.itemId);
+  const architect =
+    o.architect && typeof o.architect === 'object' && !Array.isArray(o.architect)
+      ? (o.architect as Record<string, unknown>)
+      : undefined;
   return {
     summary: str(o.summary),
     requirements: reqs.length ? reqs : fallbackRequirements,
@@ -262,5 +268,6 @@ export function normalizeSpec(raw: unknown, fallbackRequirements: AcceptanceCrit
     userFlow: steps.filter((s) => s.from && s.to && s.message),
     requestItems,
     requestCoverage,
+    architect,
   };
 }

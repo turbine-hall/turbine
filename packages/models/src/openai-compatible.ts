@@ -72,7 +72,12 @@ function systemForSchema(schemaId: string): string {
       ? 'Include fields: readiness, facts[{text,source}], assumptions[], unknowns[], proposedAcceptanceCriteria[{id,priority,statement,kind}], nonGoals[], riskHints[]. kind MUST be exactly one of: behavioral | technical | nonfunctional. priority is P0 | P1 | P2.'
       : '',
     schemaId === 'specification'
-      ? 'Include fields: summary, requirements[{id (FR-001…),priority (P0|P1|P2),kind,statement (EARS: WHEN … THE SYSTEM SHALL …)}], nonGoals[], userFlow{steps[{from,to,message}]} (optional), testIntent[], requestCoverage[{itemId,requirementIds[],nonGoal?,question?}] covering EVERY item listed under REQUEST ITEMS. kind MUST be exactly one of: behavioral | technical | nonfunctional.'
+      ? [
+          'Include fields: summary, architect{requirement,scope,interfaceContract,businessRules,dataModel,nonFunctionalRequirements,acceptanceCriteria,testSpecification,traceability,openQuestions},',
+          'requirements[{id (FR-001…),priority (P0|P1|P2),kind,statement}], nonGoals[], userFlow optional, testIntent[],',
+          'requestCoverage[{itemId,requirementIds[],nonGoal?,question?}] for EVERY REQUEST ITEM.',
+          'kind: behavioral | technical | nonfunctional. Architect sections 1–10 must be complete and testable.',
+        ].join(' ')
       : '',
     schemaId === 'plan'
       ? 'Include fields: summary, architecture, dataModel, interfaces, executiveSummary, diagrams[{title,mermaid}], steps[{id,description,requirementIds[],files[]}], testPlan[{requirementId,test,kind}], risks[{risk,mitigation}], estimatedComplexity, codingAgentTokenEstimate{totalTokens,inputTokens?,outputTokens?,basis,confidence:"estimated"}. Every requirement ID must be covered by a step and every P0 by a test. Token estimate is a heuristic for the coding agent, never billed cost.'
