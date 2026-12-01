@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
@@ -86,12 +87,41 @@ function parseRepoScopeYamlBlock(markdown: string, projectRoot: string, defaultB
   return out;
 }
 
+/** Stable hash over confirmed repository scope (paths, branches, primary). */
+export function repositoryScopeFingerprint(repos: RepoRef[] | undefined): string {
+  const material = [...(repos ?? [])]
+    .map((r) => ({
+      name: r.name,
+      path: r.path,
+      baseBranch: r.baseBranch,
+      primary: r.primary === true,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return createHash('sha256').update(JSON.stringify(material)).digest('hex').slice(0, 40);
+}
+
+/** YAML parse omits checks/setup when absent; keep stored commands unless the packet lists new ones. */
+export function mergeRepoScopeCommands(parsed: RepoRef[], existing: RepoRef[]): RepoRef[] {
+  const byName = new Map(existing.map((r) => [r.name, r]));
+  return parsed.map((p) => {
+    const prev = byName.get(p.name);
+    if (!prev) return p;
+    return {
+      ...p,
+      checks: p.checks.length > 0 ? p.checks : prev.checks,
+      setup: p.setup.length > 0 ? p.setup : prev.setup,
+    };
+  });
+}
+
 export function parseRepoScopeMarkdown(
   markdown: string,
   projectRoot: string,
   defaultBaseBranch: string,
+  existingRepos?: RepoRef[],
 ): RepoRef[] {
-  return parseRepoScopeYamlBlock(markdown, projectRoot, defaultBaseBranch);
+  const parsed = parseRepoScopeYamlBlock(markdown, projectRoot, defaultBaseBranch);
+  return existingRepos?.length ? mergeRepoScopeCommands(parsed, existingRepos) : parsed;
 }
 
 export function renderRepoScopeMarkdown(input: {
@@ -123,6 +153,8 @@ export function renderRepoScopeMarkdown(input: {
         `    path: ${r.path}`,
         `    baseBranch: ${r.baseBranch ?? defaultBase}`,
         ...(r.primary ? ['    primary: true'] : []),
+        ...(r.checks.length > 0 ? [`    checks: [${r.checks.map((c) => JSON.stringify(c)).join(', ')}]`] : []),
+        ...(r.setup.length > 0 ? [`    setup: [${r.setup.map((c) => JSON.stringify(c)).join(', ')}]`] : []),
         `    # GitHub: ${githubSlugFromRepoRoot(r.path) ?? 'no github.com origin'}`,
       );
     }
@@ -191,4 +223,18 @@ export function primaryGitRoot(projectRoot: string, work: WorkPackage): string {
     );
   }
   return primary.path;
+}
+
+/** Git operations for PR/decompose should use the primary checkout and its base branch when orchestrating. */
+export function primaryRepoLanding(
+  projectRoot: string,
+  work: WorkPackage,
+  defaultBaseBranch: string,
+): { gitRoot: string; baseBranch: string } {
+  const gitRoot = primaryGitRoot(projectRoot, work);
+  if (isGitRepository(projectRoot)) {
+    return { gitRoot, baseBranch: defaultBaseBranch };
+  }
+  const primary = work.repositories?.find((r) => r.primary) ?? work.repositories?.[0];
+  return { gitRoot, baseBranch: primary?.baseBranch ?? defaultBaseBranch };
 }

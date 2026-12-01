@@ -57,6 +57,21 @@ export function baseSetId(repos: Array<Pick<RepoState, 'name' | 'baseCommit'>>):
   return changeSetId(repos.map((r) => ({ name: r.name, headCommit: r.baseCommit })));
 }
 
+export function expectedWorktreeRepoCount(projectRoot: string, work: WorkPackage): number {
+  if (isGitRepository(projectRoot)) return 1 + (work.repositories ?? []).length;
+  return work.repositories?.length ?? 0;
+}
+
+/** Saved worktrees must cover every repository in scope; partial sets are not reused for execute. */
+export function savedWorktreesCoverScope(projectRoot: string, work: WorkPackage, existing: RepoState[]): boolean {
+  const need = expectedWorktreeRepoCount(projectRoot, work);
+  if (need === 0 || existing.length !== need) return false;
+  if (!isGitRepository(projectRoot)) {
+    return existing.some((r) => r.primary);
+  }
+  return true;
+}
+
 /** Create (or reuse) a worktree on turbine/<workId> in every repo of the task. */
 export function prepareWorktrees(input: {
   projectRoot: string;
@@ -102,7 +117,12 @@ export function prepareWorktrees(input: {
     }
     for (const repo of declared) {
       const isPrimary = repo.primary === true;
-      out.push(prepareExtra(projectRoot, work.id, repo, defaultBase, isPrimary, input, isPrimary));
+      out.push(
+        prepareExtra(projectRoot, work.id, repo, defaultBase, isPrimary, {
+          primaryChecks: input.primaryChecks,
+          primarySetup: input.primarySetup,
+        }, isPrimary),
+      );
     }
     if (!out.some((r) => r.primary)) {
       throw err('E_INVALID_CONFIG', 'Orchestration project: exactly one repository must have primary: true');
@@ -140,8 +160,18 @@ function prepareExtra(
     branch: wt.branch,
     baseCommit: wt.baseCommit,
     headCommit: headOf(wt.worktreePath),
-    checks: usePrimaryChecks && primaryChecks ? primaryChecks.primaryChecks : repo.checks,
-    setup: usePrimaryChecks && primaryChecks ? primaryChecks.primarySetup : repo.setup,
+    checks:
+      repo.checks.length > 0
+        ? repo.checks
+        : usePrimaryChecks && primaryChecks
+          ? primaryChecks.primaryChecks
+          : repo.checks,
+    setup:
+      repo.setup.length > 0
+        ? repo.setup
+        : usePrimaryChecks && primaryChecks
+          ? primaryChecks.primarySetup
+          : repo.setup,
     primary: primaryFlag,
   };
 }

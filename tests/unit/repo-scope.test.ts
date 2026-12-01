@@ -5,10 +5,14 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '../../apps/cli/src/engine/project.js';
 import {
+  assertRepoScopeForPlan,
+  mergeRepoScopeCommands,
   orchestrationProjectRoot,
   parseRepoScopeMarkdown,
   repoScopeBlockingUnknown,
+  repositoryScopeFingerprint,
 } from '../../apps/cli/src/engine/repo-scope.js';
+import { RepoRefSchema } from '@turbine-hall/turbine-contracts';
 import type { WorkPackage } from '@turbine-hall/turbine-contracts';
 
 function gitInit(dir: string, origin: string) {
@@ -82,5 +86,50 @@ repositories:
   it('defaultConfig includes git.knownRepos', () => {
     const cfg = defaultConfig(tmpdir(), 'demo');
     expect(cfg.git.knownRepos).toEqual([]);
+  });
+
+  it('merges checks/setup from stored repos when the packet omits them', () => {
+    const existing = [
+      RepoRefSchema.parse({
+        name: 'backend',
+        path: '/tmp/backend',
+        checks: ['node lint.mjs'],
+        setup: ['npm ci'],
+      }),
+    ];
+    const parsed = [
+      RepoRefSchema.parse({
+        name: 'backend',
+        path: '/tmp/backend',
+        checks: [],
+        setup: [],
+      }),
+    ];
+    const merged = mergeRepoScopeCommands(parsed, existing);
+    expect(merged[0]!.checks).toEqual(['node lint.mjs']);
+    expect(merged[0]!.setup).toEqual(['npm ci']);
+  });
+
+  it('rejects repos without a github origin at plan approval', () => {
+    const root = mkdtempSync(join(tmpdir(), 'turbine-nogh-'));
+    const extra = join(root, 'extra');
+    mkdirSync(extra);
+    gitInit(root, 'https://github.com/acme/primary.git');
+    gitInit(extra, 'git@gitlab.com:acme/app.git');
+    const work = {
+      id: 'work_no_gh',
+      repositories: [RepoRefSchema.parse({ name: 'extra', path: extra, baseBranch: 'main' })],
+    } as WorkPackage;
+    try {
+      expect(() => assertRepoScopeForPlan(work, root)).toThrow(/github\.com origin/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('detects repository scope fingerprint changes', () => {
+    const a = [RepoRefSchema.parse({ name: 'a', path: '/a/one', baseBranch: 'main', primary: true })];
+    const b = [RepoRefSchema.parse({ name: 'a', path: '/a/two', baseBranch: 'main', primary: true })];
+    expect(repositoryScopeFingerprint(a)).not.toBe(repositoryScopeFingerprint(b));
   });
 });

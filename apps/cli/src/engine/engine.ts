@@ -119,6 +119,7 @@ import {
   observe,
   prepareWorktrees,
   primaryName,
+  savedWorktreesCoverScope,
   type RepoFacts,
   type RepoState,
 } from './changeset.js';
@@ -128,7 +129,9 @@ import {
   orchestrationProjectRoot,
   parseRepoScopeMarkdown,
   primaryGitRoot,
+  primaryRepoLanding,
   renderRepoScopeMarkdown,
+  repositoryScopeFingerprint,
   repoScopeBlockingUnknown,
   repoScopePacketPath,
 } from './repo-scope.js';
@@ -336,9 +339,13 @@ export class Engine {
   private resolveLanePrTarget(workId?: string): LanePrTarget | undefined {
     if (this.lanePrTarget) return this.lanePrTarget;
     let cwd = this.ctx.projectRoot;
+    let baseBranch = this.gitDefaults().defaultBaseBranch;
     if (workId) {
       try {
-        cwd = primaryGitRoot(this.ctx.projectRoot, this.ctx.store.getWork(workId));
+        const work = this.ctx.store.getWork(workId);
+        const landing = primaryRepoLanding(this.ctx.projectRoot, work, baseBranch);
+        cwd = landing.gitRoot;
+        baseBranch = landing.baseBranch;
       } catch {
         cwd = this.ctx.projectRoot;
       }
@@ -352,7 +359,7 @@ export class Engine {
       adapter: this.lanePrAdapter(),
       owner: match[1]!,
       repo: match[2]!,
-      baseBranch: this.gitDefaults().defaultBaseBranch,
+      baseBranch,
     };
   }
 
@@ -1722,6 +1729,8 @@ export class Engine {
       );
     }
 
+    const scopeFingerprintAtPlanStart = repositoryScopeFingerprint(work.repositories);
+
     const specForEvidence = this.ctx.store.getLatestArtifact(work.id, 'specification');
     const evidenceText = `${work.title}\n${specForEvidence ? this.ctx.store.getArtifactContent(specForEvidence.id) : ''}`;
     // The facts and the live git state must describe the same commit. HEAD can move between the two reads, so
@@ -1839,6 +1848,12 @@ export class Engine {
       }
       if (this.ctx.store.getLatestArtifact(work.id, 'specification')?.id !== spec?.id) {
         return discard('E_CONCURRENT', `The requirements of ${work.id} changed while it was being planned; the plan was not saved. Run sync again.`);
+      }
+      if (repositoryScopeFingerprint(current.repositories) !== scopeFingerprintAtPlanStart) {
+        return discard(
+          'E_CONCURRENT',
+          `Repository scope for ${work.id} changed while it was being planned; the plan was not saved. Confirm REPO-SCOPE and run sync again.`,
+        );
       }
       const planArt = this.saveArtifact({
         workId: work.id,
@@ -2647,11 +2662,12 @@ export class Engine {
         summary: decomposition.summary,
       },
     });
+    const decomposeGitRoot = primaryGitRoot(this.ctx.projectRoot, work);
     decomposition = await openSubtaskPrs({
       work,
       decomposition,
       target,
-      projectRoot: this.ctx.projectRoot,
+      projectRoot: decomposeGitRoot,
       maxChangedLines: maxSubtaskPrChangedLines,
       assertStillOwns: () => {
         this.assertExecuteStillOwns({ workId: work.id, ...ownership });
@@ -2735,7 +2751,10 @@ export class Engine {
     // Reuse existing worktrees (CHANGES_REQUESTED loop) or create them on first execute.
     // Budget applies only when this path will call the model (first execute); a model-free
     // resume with existing worktrees must not be blocked by an exhausted token budget.
-    const existing = this.repoStates(work.id);
+    let existing = this.repoStates(work.id);
+    if (existing.length > 0 && !savedWorktreesCoverScope(this.ctx.projectRoot, work, existing)) {
+      existing = [];
+    }
     if (existing.length === 0) {
       this.checkBudget(work.id);
     }
@@ -3690,11 +3709,18 @@ export class Engine {
       throw err('E_NOT_FOUND', `Missing ${scopePath}; run turbine task sync to generate it`);
     }
     const defaultBase = this.gitDefaults().defaultBaseBranch;
-    let repositories = parseRepoScopeMarkdown(readFileSync(scopePath, 'utf8'), this.ctx.projectRoot, defaultBase);
+    const scopeFingerprintBefore = repositoryScopeFingerprint(work.repositories);
+    let repositories = parseRepoScopeMarkdown(
+      readFileSync(scopePath, 'utf8'),
+      this.ctx.projectRoot,
+      defaultBase,
+      work.repositories,
+    );
     if (isGitRepository(this.ctx.projectRoot)) {
       repositories = repositories.map((r) => ({ ...r, primary: undefined }));
     }
     const unknowns = work.unknowns.filter((u) => !u.startsWith('REPO-SCOPE:'));
+    const scopeChanged = repositoryScopeFingerprint(repositories) !== scopeFingerprintBefore;
     work = {
       ...work,
       repositories,
@@ -3705,7 +3731,10 @@ export class Engine {
     if (orchestrationProjectRoot(this.ctx.projectRoot)) {
       assertRepoScopeForPlan(work, this.ctx.projectRoot);
     }
-    if (unknowns.length === 0 && work.currentState === 'NEEDS_CLARIFICATION') {
+    if (scopeChanged && work.currentState === 'PLAN_REVIEW') {
+      work = transition(work, 'PLANNING');
+    } else if (unknowns.length === 0 && work.currentState === 'NEEDS_CLARIFICATION') {
+      work = transition(work, 'ASSESSING');
       work = transition(work, 'REQUIREMENTS_REVIEW');
     } else if (unknowns.length > 0 && work.currentState === 'REQUIREMENTS_REVIEW') {
       work = transition(work, 'NEEDS_CLARIFICATION');
@@ -3974,10 +4003,10 @@ export class Engine {
         'PLAN_REVIEW',
       ].includes(work.currentState);
       if (beforePlan) {
-        writeFile(
-          repoScopePacketPath(this.ctx.projectRoot, work.id),
-          renderRepoScopeMarkdown({ work, projectRoot: this.ctx.projectRoot, config: this.ctx.config }),
-        );
+        const scopePath = repoScopePacketPath(this.ctx.projectRoot, work.id);
+        if (!existsSync(scopePath)) {
+          writeFile(scopePath, renderRepoScopeMarkdown({ work, projectRoot: this.ctx.projectRoot, config: this.ctx.config }));
+        }
       }
     }
     renderPacket(data);
@@ -6076,6 +6105,11 @@ export class Engine {
           return { work: next, decision };
         }
         if (facts.gate === 'plan') {
+          try {
+            assertRepoScopeForPlan(current, this.ctx.projectRoot);
+          } catch (e) {
+            throw new LaneIneligible((e as Error).message);
+          }
           const plan = this.ctx.store.getLatestArtifact(work.id, 'plan');
           if (plan?.contentHash !== facts.subject) return { moved: 'the plan changed during evaluation' };
           const spec = this.ctx.store.getLatestArtifact(work.id, 'specification');

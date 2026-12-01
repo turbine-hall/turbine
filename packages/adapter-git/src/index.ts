@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { err } from '@turbine-hall/turbine-contracts';
 import type { Capability, ToolAdapter } from '@turbine-hall/turbine-tools';
 
@@ -105,7 +105,23 @@ export function createWorktree(input: {
   mkdirSync(join(worktreePath, '..'), { recursive: true });
 
   if (existsSync(worktreePath)) {
-    // Existing worktree: report its current tip (do not resolve or move via configured base).
+    const wtCommon = git(worktreePath, ['rev-parse', '--git-common-dir']).stdout.trim();
+    const repoCommon = git(info.root, ['rev-parse', '--git-common-dir']).stdout.trim();
+    const wtAbs = resolve(info.root, wtCommon);
+    const repoAbs = resolve(info.root, repoCommon);
+    if (wtAbs !== repoAbs) {
+      throw err(
+        'E_ADAPTER',
+        `Worktree path ${worktreePath} belongs to a different git repository (not ${info.root})`,
+      );
+    }
+    const checkedOut = git(worktreePath, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+    if (checkedOut !== branch) {
+      throw err(
+        'E_ADAPTER',
+        `Worktree ${worktreePath} is on branch ${checkedOut}, expected ${branch}`,
+      );
+    }
     const head = git(worktreePath, ['rev-parse', 'HEAD']).stdout.trim();
     return { worktreePath, branch, baseCommit: head };
   }
