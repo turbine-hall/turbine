@@ -12,8 +12,7 @@ import {
   repoScopeBlockingUnknown,
   repositoryScopeFingerprint,
 } from '../../apps/cli/src/engine/repo-scope.js';
-import { RepoRefSchema } from '@turbine-hall/turbine-contracts';
-import type { WorkPackage } from '@turbine-hall/turbine-contracts';
+import { RepoRefSchema, type WorkPackage } from '../../packages/contracts/dist/index.js';
 
 function gitInit(dir: string, origin: string) {
   spawnSync('git', ['init', '-b', 'main'], { cwd: dir });

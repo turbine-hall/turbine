@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RepoRefSchema, type WorkPackage } from '@turbine-hall/turbine-contracts';
+import { RepoRefSchema, type WorkPackage } from '../../packages/contracts/dist/index.js';
 import {
   expectedWorktreeRepoCount,
   savedWorktreesCoverScope,
