@@ -1381,28 +1381,40 @@ export class Engine {
     const requestItems = extractRequestItems(sourceText);
     this.checkBudget(work.id);
     const specSkill = getSkill(this.ctx.factoryRoot, 'core/write-specification');
+    const specCfg = this.ctx.config.spec ?? {};
+    const requirementLine =
+      work.objective?.trim() ||
+      sourceText
+        .trim()
+        .split(/\n+/)
+        .map((l) => l.replace(/^#+\s*/, '').trim())
+        .find((l) => l.length > 3) ||
+      work.title;
+    const inferredLayer =
+      specCfg.layer ??
+      (work.type === 'maintenance' || work.type === 'bug' ? 'backend' : 'full-stack');
     const specResult = await this.runAsRole({
       skill: specSkill,
       model,
       workId: work.id,
       roleId: 'spec-writer',
       context: [
+        '## Input',
+        `- Requirement: ${requirementLine}`,
+        `- Layer: ${inferredLayer}`,
+        `- Tech stack: ${specCfg.techStack ?? 'Infer from PROJECT_EVIDENCE and assessment facts'}`,
+        `- Users and roles: ${specCfg.usersAndRoles ?? 'Infer from request or state "TBD" in openQuestions'}`,
+        `- Constraints: ${specCfg.constraints ?? 'Follow project security and quality gates; see assessment'}`,
+        '',
         'REQUEST ITEMS (map every one in requestCoverage):',
         ...requestItems.map((r) => `- ${r.id}: ${r.text}`),
         '',
         JSON.stringify({ assessment, sourceText, projectEvidence: projectEvidence.facts }, null, 2),
       ].join('\n'),
       schemaId: 'specification',
-      maxOutputTokens: 4000,
+      maxOutputTokens: Math.max(this.ctx.config.models.profiles.analysis?.maxOutputTokens ?? 4000, 8000),
     });
     this.ctx.store.incrementBudget(work.id, 1);
-
-    const repoUnknown = repoScopeBlockingUnknown({ ...work, unknowns: blockingUnknowns }, this.ctx.projectRoot);
-    const unknownsList =
-      repoUnknown && !blockingUnknowns.includes(repoUnknown)
-        ? [...blockingUnknowns, repoUnknown]
-        : [...blockingUnknowns];
-    const hasCriticalUnknowns = unknownsList.length > 0;
 
     const assessmentArt = this.saveArtifact({
       workId: work.id,
@@ -1411,6 +1423,20 @@ export class Engine {
       createdBy: { kind: 'agent', identifier: 'requirements-analyst' },
     });
     const rawSpec = (specResult.content ?? {}) as Record<string, unknown>;
+    const archOpen = (() => {
+      const a = rawSpec.architect;
+      if (!a || typeof a !== 'object' || Array.isArray(a)) return [] as string[];
+      const oq = (a as Record<string, unknown>).openQuestions;
+      return Array.isArray(oq) ? oq.map((x) => String(x).trim()).filter(Boolean) : [];
+    })();
+    const repoUnknown = repoScopeBlockingUnknown({ ...work, unknowns: blockingUnknowns }, this.ctx.projectRoot);
+    const unknownsBase =
+      repoUnknown && !blockingUnknowns.includes(repoUnknown)
+        ? [...blockingUnknowns, repoUnknown]
+        : [...blockingUnknowns];
+    const unknownsList = [...unknownsBase, ...archOpen.filter((q) => !unknownsBase.includes(q))];
+    const hasCriticalUnknowns = unknownsList.length > 0;
+
     const normalizedSpec = {
       ...rawSpec,
       requestItems,

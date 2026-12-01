@@ -317,6 +317,15 @@ export const ProjectConfigSchema = z.object({
       sqaAcceptance: true,
       requirePrApproval: false,
     }),
+  /** Defaults passed to the architect spec writer (layer, stack, roles). */
+  spec: z
+    .object({
+      layer: z.enum(['backend', 'frontend', 'full-stack']).optional(),
+      techStack: z.string().min(1).max(500).optional(),
+      usersAndRoles: z.string().min(1).max(500).optional(),
+      constraints: z.string().min(1).max(1000).optional(),
+    })
+    .default({}),
   /** Repository context (layer 2 brief). */
   context: z
     .object({
