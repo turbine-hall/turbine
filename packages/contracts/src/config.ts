@@ -83,8 +83,23 @@ export const ProjectConfigSchema = z.object({
        * Exceeding this fails closed so agents cannot open mega-diffs against the wrong tip.
        */
       maxSubtaskPrChangedLines: z.number().int().positive().max(10_000).default(400),
+      /**
+       * Sibling checkouts the agent may propose for multi-repo tasks (paths relative to project root allowed).
+       * Humans confirm per-task scope in REPO-SCOPE.md before plan approval.
+       */
+      knownRepos: z
+        .array(
+          z.object({
+            name: z
+              .string()
+              .regex(/^[a-z0-9][a-z0-9-]*$/i, 'repo name: letters, digits, dashes'),
+            path: z.string().min(1),
+            defaultBaseBranch: z.string().min(1).max(256).optional(),
+          }),
+        )
+        .default([]),
     })
-    .default({ defaultBaseBranch: 'main', maxSubtaskPrChangedLines: 400 }),
+    .default({ defaultBaseBranch: 'main', maxSubtaskPrChangedLines: 400, knownRepos: [] }),
   inputs: z.object({
     default: z.enum(['file', 'text', 'jira']).default('file'),
     adapters: z

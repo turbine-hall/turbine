@@ -48,6 +48,12 @@ export type RepoInfo = {
   remotes: string[];
 };
 
+/** True when `cwd` is inside a git work tree (does not throw). */
+export function isGitRepository(cwd: string): boolean {
+  const rootRes = git(cwd, ['rev-parse', '--show-toplevel']);
+  return rootRes.status === 0 && rootRes.stdout.trim().length > 0;
+}
+
 export function inspectRepo(cwd: string): RepoInfo {
   const rootRes = git(cwd, ['rev-parse', '--show-toplevel']);
   if (rootRes.status !== 0) throw err('E_ADAPTER', `Not a git repository: ${cwd}`);

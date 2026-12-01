@@ -22,6 +22,7 @@ import {
   type UsageMethod,
   type UsageRecord,
   type UsageSummary,
+  type RepoRef,
   type WorkPackage,
   type WorkState,
   type WorkType,
@@ -68,7 +69,7 @@ import type { ModelAdapter } from '@turbine-hall/turbine-models';
 import { ToolBroker } from '@turbine-hall/turbine-tools';
 import { createJiraAdapter, issueToMarkdown, type JiraIssue } from '@turbine-hall/turbine-adapter-jira';
 import { createGitHubAdapter } from '@turbine-hall/turbine-adapter-github';
-import { inspectRepo } from '@turbine-hall/turbine-adapter-git';
+import { inspectRepo, isGitRepository } from '@turbine-hall/turbine-adapter-git';
 import {
   githubLinksFromText,
   mirrorLinkedIssues,
@@ -122,6 +123,15 @@ import {
   type RepoState,
 } from './changeset.js';
 import type { EngineContext } from './project.js';
+import {
+  assertRepoScopeForPlan,
+  orchestrationProjectRoot,
+  parseRepoScopeMarkdown,
+  primaryGitRoot,
+  renderRepoScopeMarkdown,
+  repoScopeBlockingUnknown,
+  repoScopePacketPath,
+} from './repo-scope.js';
 import { saveConfig } from './project.js';
 import {
   collectProjectEvidence,
@@ -323,9 +333,17 @@ export class Engine {
     return this.lanePrTarget?.adapter ?? createGitHubAdapter({ apiBaseUrl: process.env.GITHUB_API_BASE_URL });
   }
 
-  private resolveLanePrTarget(): LanePrTarget | undefined {
+  private resolveLanePrTarget(workId?: string): LanePrTarget | undefined {
     if (this.lanePrTarget) return this.lanePrTarget;
-    const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: this.ctx.projectRoot, encoding: 'utf8' });
+    let cwd = this.ctx.projectRoot;
+    if (workId) {
+      try {
+        cwd = primaryGitRoot(this.ctx.projectRoot, this.ctx.store.getWork(workId));
+      } catch {
+        cwd = this.ctx.projectRoot;
+      }
+    }
+    const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
     if (remote.status !== 0) return undefined;
     const value = remote.stdout.trim().replace(/\.git$/, '');
     const match = value.match(/github\.com[/:]([^/]+)\/([^/]+)$/i);
@@ -460,7 +478,7 @@ export class Engine {
       return;
     }
     // A policy acceptance lands on the target its protection was evaluated against; origin is not consulted again.
-    const target = policy ? this.boundLanePrTarget(work.id, authority.decision.id) : this.resolveLanePrTarget();
+    const target = policy ? this.boundLanePrTarget(work.id, authority.decision.id) : this.resolveLanePrTarget(work.id);
     const headSha = this.currentCommit(work.id);
     if (policy && !target) {
       this.recordLandingEvent(work.id, 'lane.pr-automation-blocked', 'the PR target evaluated for this policy acceptance was not recorded', true);
@@ -1372,7 +1390,12 @@ export class Engine {
     });
     this.ctx.store.incrementBudget(work.id, 1);
 
-    const hasCriticalUnknowns = blockingUnknowns.length > 0;
+    const repoUnknown = repoScopeBlockingUnknown({ ...work, unknowns: blockingUnknowns }, this.ctx.projectRoot);
+    const unknownsList =
+      repoUnknown && !blockingUnknowns.includes(repoUnknown)
+        ? [...blockingUnknowns, repoUnknown]
+        : [...blockingUnknowns];
+    const hasCriticalUnknowns = unknownsList.length > 0;
 
     const assessmentArt = this.saveArtifact({
       workId: work.id,
@@ -1422,9 +1445,7 @@ export class Engine {
         ...c,
         status: 'proposed' as const,
       })),
-      unknowns: Array.isArray(assessment.unknowns)
-        ? assessment.unknowns.map(String)
-        : [],
+      unknowns: unknownsList,
       assumptions: Array.isArray(assessment.assumptions)
         ? assessment.assumptions.map(String)
         : [],
@@ -1879,6 +1900,7 @@ export class Engine {
     if (plan.contentHash !== revisionHash) {
       throw err('E_STALE_REVISION', `Expected ${plan.contentHash}, got ${revisionHash}`);
     }
+    assertRepoScopeForPlan(work, this.ctx.projectRoot);
     const currentSpec = this.ctx.store.getLatestArtifact(work.id, 'specification');
     const reqDecision = this.ctx.store
       .listDecisions(work.id)
@@ -2552,7 +2574,7 @@ export class Engine {
     const { defaultBaseBranch: baseBranch, maxSubtaskPrChangedLines } = this.gitDefaults();
     const target = resolveDecomposerPrTarget({
       lanePrTarget: this.lanePrTarget,
-      resolveFromGit: () => this.resolveLanePrTarget(),
+      resolveFromGit: () => this.resolveLanePrTarget(work.id),
       createFixtureAdapter: () => createGitHubAdapter({ fixtures: { pullRequests: {}, statuses: {}, protections: {}, refs: {} } }),
       baseBranch,
       setLanePrTarget: (t) => {
@@ -3607,7 +3629,10 @@ export class Engine {
    * Declare another repository this task changes (e.g. a backend). Only allowed before the
    * plan is approved: adding a repo later is a scope change, so reject the plan first.
    */
-  addRepository(idOrAlias: string, input: { path: string; name?: string; checks?: string[]; setup?: string[] }) {
+  addRepository(
+    idOrAlias: string,
+    input: { path: string; name?: string; checks?: string[]; setup?: string[]; baseBranch?: string; primary?: boolean },
+  ) {
     let work = this.ctx.store.getWork(idOrAlias);
     const allowed: WorkState[] = ['IMPORTED', 'ASSESSING', 'NEEDS_CLARIFICATION', 'REQUIREMENTS_REVIEW', 'REQUIREMENTS_APPROVED', 'PLANNING', 'PLAN_REVIEW'];
     if (!allowed.includes(work.currentState)) {
@@ -3617,11 +3642,20 @@ export class Engine {
       );
     }
     const root = inspectRepo(resolve(this.ctx.projectRoot, input.path)).root;
-    if (root === inspectRepo(this.ctx.projectRoot).root) throw err('E_INVALID_CONFIG', 'That is the project repository itself');
+    if (isGitRepository(this.ctx.projectRoot) && root === inspectRepo(this.ctx.projectRoot).root) {
+      throw err('E_INVALID_CONFIG', 'That is the project repository itself');
+    }
     const name = (input.name ?? basename(root)).toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const existing = work.repositories ?? [];
     if (existing.some((r) => r.name === name || r.path === root)) throw err('E_INVALID_CONFIG', `Repository ${name} already added`);
-    const repo = RepoRefSchema.parse({ name, path: root, checks: input.checks ?? [], setup: input.setup ?? [] });
+    const repo = RepoRefSchema.parse({
+      name,
+      path: root,
+      checks: input.checks ?? [],
+      setup: input.setup ?? [],
+      baseBranch: input.baseBranch,
+      primary: input.primary,
+    });
     work = { ...work, repositories: [...existing, repo], currentRevision: work.currentRevision + 1, updatedAt: now() };
     this.ctx.store.transaction(() => {
       this.ctx.store.saveWork(work);
@@ -3629,6 +3663,63 @@ export class Engine {
     });
     this.render(work.id, [`Repository ${repo.name} added to this task (${repo.path}).`]);
     return { work, repo };
+  }
+
+  /**
+   * Apply human-confirmed repositories from REPO-SCOPE.md (orchestration folder or multi-repo tasks).
+   */
+  applyRepoScope(idOrAlias: string): { work: WorkPackage; repositories: RepoRef[] } {
+    let work = this.ctx.store.getWork(idOrAlias);
+    const allowed: WorkState[] = [
+      'IMPORTED',
+      'ASSESSING',
+      'NEEDS_CLARIFICATION',
+      'REQUIREMENTS_REVIEW',
+      'REQUIREMENTS_APPROVED',
+      'PLANNING',
+      'PLAN_REVIEW',
+    ];
+    if (!allowed.includes(work.currentState)) {
+      throw err(
+        'E_INVALID_TRANSITION',
+        `Cannot apply repo scope in ${work.currentState}: reject the plan first if scope must change.`,
+      );
+    }
+    const scopePath = repoScopePacketPath(this.ctx.projectRoot, work.id);
+    if (!existsSync(scopePath)) {
+      throw err('E_NOT_FOUND', `Missing ${scopePath}; run turbine task sync to generate it`);
+    }
+    const defaultBase = this.gitDefaults().defaultBaseBranch;
+    let repositories = parseRepoScopeMarkdown(readFileSync(scopePath, 'utf8'), this.ctx.projectRoot, defaultBase);
+    if (isGitRepository(this.ctx.projectRoot)) {
+      repositories = repositories.map((r) => ({ ...r, primary: undefined }));
+    }
+    const unknowns = work.unknowns.filter((u) => !u.startsWith('REPO-SCOPE:'));
+    work = {
+      ...work,
+      repositories,
+      unknowns,
+      currentRevision: work.currentRevision + 1,
+      updatedAt: now(),
+    };
+    if (orchestrationProjectRoot(this.ctx.projectRoot)) {
+      assertRepoScopeForPlan(work, this.ctx.projectRoot);
+    }
+    if (unknowns.length === 0 && work.currentState === 'NEEDS_CLARIFICATION') {
+      work = transition(work, 'REQUIREMENTS_REVIEW');
+    } else if (unknowns.length > 0 && work.currentState === 'REQUIREMENTS_REVIEW') {
+      work = transition(work, 'NEEDS_CLARIFICATION');
+    }
+    this.ctx.store.transaction(() => {
+      this.ctx.store.saveWork(work);
+      this.ctx.store.appendEvent({
+        workId: work.id,
+        type: 'repository.scope-applied',
+        payload: { repositories: repositories.map((r) => ({ name: r.name, path: r.path, baseBranch: r.baseBranch, primary: r.primary })) },
+      });
+    });
+    this.render(work.id, [`Repository scope applied (${repositories.length} repo(s)).`]);
+    return { work, repositories };
   }
 
   private latestJson<T = unknown>(workId: string, type: Artifact['type']): { hash: string; content: T } | undefined {
@@ -3869,6 +3960,26 @@ export class Engine {
     };
     const glossary = join(this.ctx.projectRoot, '.turbine', 'GLOSSARY.md');
     if (!existsSync(glossary)) writeFile(glossary, GLOSSARY);
+    if (
+      orchestrationProjectRoot(this.ctx.projectRoot) ||
+      (this.ctx.config.git?.knownRepos?.length ?? 0) > 0
+    ) {
+      const beforePlan = [
+        'IMPORTED',
+        'ASSESSING',
+        'NEEDS_CLARIFICATION',
+        'REQUIREMENTS_REVIEW',
+        'REQUIREMENTS_APPROVED',
+        'PLANNING',
+        'PLAN_REVIEW',
+      ].includes(work.currentState);
+      if (beforePlan) {
+        writeFile(
+          repoScopePacketPath(this.ctx.projectRoot, work.id),
+          renderRepoScopeMarkdown({ work, projectRoot: this.ctx.projectRoot, config: this.ctx.config }),
+        );
+      }
+    }
     renderPacket(data);
     // Packet → linked GitHub/Jira sticky comment (capability + adapter gated). Serialize jobs so
     // concurrent renders cannot create duplicate sticky comments or race stale bodies.
@@ -5690,7 +5801,7 @@ export class Engine {
       // The PR target whose protection is evaluated is the one the acceptance lands on.
       let acceptanceTarget: LanePrTarget | undefined;
       if (gate === 'acceptance') {
-        const target = (acceptanceTarget = this.resolveLanePrTarget());
+        const target = (acceptanceTarget = this.resolveLanePrTarget(work.id));
         const protection = target
           ? await confirmMergeQueueProtection(target, work.id)
           : {

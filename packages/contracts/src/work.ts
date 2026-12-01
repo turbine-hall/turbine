@@ -82,6 +82,10 @@ export const RepoRefSchema = z.object({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/i, 'repo name: letters, digits, dashes'),
   /** Absolute path of the repository's main checkout. */
   path: z.string(),
+  /** Branch to fork worktrees from for this repo (defaults to git.defaultBaseBranch). */
+  baseBranch: z.string().min(1).max(256).optional(),
+  /** Landing repo for PR target when the Turbine project root is not a git checkout. */
+  primary: z.boolean().optional(),
   /** Quality checks to run in this repo's worktree (the project repo uses quality.checks). */
   checks: z.array(z.string()).default([]),
   /** Setup commands run in the worktree before checks (e.g. npm ci). */

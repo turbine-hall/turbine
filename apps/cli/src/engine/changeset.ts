@@ -9,6 +9,7 @@ import {
   fileAt,
   headOf,
   inspectRepo,
+  isGitRepository,
   uncommittedPaths,
   type ChangedFile,
 } from '@turbine-hall/turbine-adapter-git';
@@ -62,30 +63,49 @@ export function prepareWorktrees(input: {
   work: WorkPackage;
   primaryChecks: string[];
   primarySetup: string[];
-  /** Fork from this branch (git.defaultBaseBranch), not the current checkout. */
+  /** Default fork branch when a repo has no per-repo baseBranch (git.defaultBaseBranch). */
   baseBranch?: string;
 }): RepoState[] {
   const { projectRoot, work } = input;
   const out: RepoState[] = [];
+  const defaultBase = input.baseBranch;
   try {
-    const primary = createWorktree({
-      repoRoot: projectRoot,
-      workId: work.id,
-      baseBranch: input.baseBranch,
-    });
-    out.push({
-      name: primaryName(projectRoot),
-      root: inspectRepo(projectRoot).root,
-      worktreePath: primary.worktreePath,
-      branch: primary.branch,
-      baseCommit: primary.baseCommit,
-      headCommit: headOf(primary.worktreePath),
-      checks: input.primaryChecks,
-      setup: input.primarySetup,
-      primary: true,
-    });
-    for (const repo of work.repositories ?? []) {
-      out.push(prepareExtra(projectRoot, work.id, repo, input.baseBranch));
+    if (isGitRepository(projectRoot)) {
+      const primary = createWorktree({
+        repoRoot: projectRoot,
+        workId: work.id,
+        baseBranch: defaultBase,
+      });
+      out.push({
+        name: primaryName(projectRoot),
+        root: inspectRepo(projectRoot).root,
+        worktreePath: primary.worktreePath,
+        branch: primary.branch,
+        baseCommit: primary.baseCommit,
+        headCommit: headOf(primary.worktreePath),
+        checks: input.primaryChecks,
+        setup: input.primarySetup,
+        primary: true,
+      });
+      for (const repo of work.repositories ?? []) {
+        out.push(prepareExtra(projectRoot, work.id, repo, defaultBase, false));
+      }
+      return out;
+    }
+
+    const declared = work.repositories ?? [];
+    if (declared.length === 0) {
+      throw err(
+        'E_INVALID_CONFIG',
+        'Project root is not a git repository — confirm repositories in REPO-SCOPE.md and run: turbine task repo apply',
+      );
+    }
+    for (const repo of declared) {
+      const isPrimary = repo.primary === true;
+      out.push(prepareExtra(projectRoot, work.id, repo, defaultBase, isPrimary, input, isPrimary));
+    }
+    if (!out.some((r) => r.primary)) {
+      throw err('E_INVALID_CONFIG', 'Orchestration project: exactly one repository must have primary: true');
     }
     return out;
   } catch (e) {
@@ -98,14 +118,20 @@ function prepareExtra(
   projectRoot: string,
   workId: string,
   repo: RepoRef,
-  baseBranch?: string,
+  defaultBaseBranch: string | undefined,
+  primaryFlag: boolean,
+  primaryChecks?: { primaryChecks: string[]; primarySetup: string[] },
+  usePrimaryChecks = false,
 ): RepoState {
   if (!existsSync(repo.path)) throw err('E_NOT_FOUND', `Repository ${repo.name} not found at ${repo.path}`);
+  const forkFrom = repo.baseBranch ?? defaultBaseBranch;
   const wt = createWorktree({
     repoRoot: repo.path,
     workId,
-    worktreePath: worktreePathFor(projectRoot, workId, repo.name),
-    baseBranch,
+    worktreePath: primaryFlag
+      ? worktreePathFor(projectRoot, workId)
+      : worktreePathFor(projectRoot, workId, repo.name),
+    baseBranch: forkFrom,
   });
   return {
     name: repo.name,
@@ -114,9 +140,9 @@ function prepareExtra(
     branch: wt.branch,
     baseCommit: wt.baseCommit,
     headCommit: headOf(wt.worktreePath),
-    checks: repo.checks,
-    setup: repo.setup,
-    primary: false,
+    checks: usePrimaryChecks && primaryChecks ? primaryChecks.primaryChecks : repo.checks,
+    setup: usePrimaryChecks && primaryChecks ? primaryChecks.primarySetup : repo.setup,
+    primary: primaryFlag,
   };
 }
 
