@@ -1,5 +1,12 @@
 # @turbine-hall/turbine-skills
 
+## 0.7.0
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.7.0
+  - @turbine-hall/turbine-models@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes

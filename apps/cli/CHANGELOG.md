@@ -1,5 +1,27 @@
 # @turbine-hall/turbine-cli
 
+## 0.7.0
+
+### Minor Changes
+
+- Human-confirmed repository scope for orchestration folders and multi-repo tasks (AT-757). Architect spec-driven `write-specification` with optional `project.spec` defaults and SPEC.md rendering (AT-758). Decomposer GitHub fixture fixes for CI without `GITHUB_TOKEN`.
+
+### Patch Changes
+
+- @turbine-hall/turbine-adapter-git@0.7.0
+  - @turbine-hall/turbine-adapter-github@0.7.0
+  - @turbine-hall/turbine-adapter-jira@0.7.0
+  - @turbine-hall/turbine-adapter-tests@0.7.0
+  - @turbine-hall/turbine-contracts@0.7.0
+  - @turbine-hall/turbine-core@0.7.0
+  - @turbine-hall/turbine-evidence-contract@0.7.0
+  - @turbine-hall/turbine-executor@0.7.0
+  - @turbine-hall/turbine-lineage-impact@0.7.0
+  - @turbine-hall/turbine-models@0.7.0
+  - @turbine-hall/turbine-skills@0.7.0
+  - @turbine-hall/turbine-storage-sqlite@0.7.0
+  - @turbine-hall/turbine-tools@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
