@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { initProject, loadConfig, saveConfig } from '../../apps/cli/src/engine/project.js';
 
@@ -25,6 +25,8 @@ export function makeRepo(prefix: string, dirs: string[]): string {
   writeFileSync(join(dir, 'test', 'ok.test.mjs'), "import test from 'node:test';\ntest('ok', () => {});\n");
   git(dir, 'add', '.');
   git(dir, 'commit', '-qm', 'init');
+  const slug = basename(dir).replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+  git(dir, 'remote', 'add', 'origin', `https://github.com/turbine-fixture/${slug}.git`);
   return dir;
 }
 

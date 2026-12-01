@@ -278,8 +278,23 @@ export function resolveDecomposerPrTarget(input: {
   baseBranch: string;
   setLanePrTarget: (target: LanePrTarget) => void;
 }): LanePrTarget {
-  const existing = input.lanePrTarget ?? input.resolveFromGit();
-  if (existing) return existing;
+  // Tests inject a shared in-memory GitHub fixture via engine.lanePrTarget — never replace it.
+  if (input.lanePrTarget) {
+    return input.lanePrTarget;
+  }
+  const fromGit = input.resolveFromGit();
+  // Integration fixtures may add a synthetic github.com origin; without GITHUB_TOKEN use in-memory refs/PRs.
+  if (process.env.VITEST === 'true' && !process.env.GITHUB_TOKEN) {
+    const target: LanePrTarget = {
+      adapter: input.createFixtureAdapter(),
+      owner: fromGit?.owner ?? 'fixture',
+      repo: fromGit?.repo ?? 'project',
+      baseBranch: fromGit?.baseBranch ?? input.baseBranch,
+    };
+    input.setLanePrTarget(target);
+    return target;
+  }
+  if (fromGit) return fromGit;
   if (process.env.VITEST === 'true') {
     const target: LanePrTarget = {
       adapter: input.createFixtureAdapter(),

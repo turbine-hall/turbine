@@ -1504,6 +1504,8 @@ repoCmd
   .option('--name <name>', 'Short name, e.g. backend')
   .option('--check <cmd...>', 'Quality check(s) to run in its worktree, e.g. "npm run build"')
   .option('--setup <cmd...>', 'Setup command(s) before checks, e.g. "npm ci"')
+  .option('--base-branch <branch>', 'Branch to fork worktrees from for this repo')
+  .option('--primary', 'Landing repo for PRs (required when project root has no git)')
   .option('--json')
   .description('Add a repository to the task (before the plan is approved)')
   .action((id, opts) => {
@@ -1514,8 +1516,25 @@ repoCmd
         name: opts.name,
         checks: opts.check,
         setup: opts.setup,
+        baseBranch: opts.baseBranch,
+        primary: opts.primary === true,
       });
       printResult({ id: work.id, added: repo, repositories: work.repositories }, !!opts.json);
+      engine.ctx.store.close();
+    } catch (e) {
+      handleError(e);
+    }
+  });
+repoCmd
+  .command('apply')
+  .argument('<id>')
+  .description('Apply REPO-SCOPE.md (human-confirmed repositories and base branches)')
+  .option('--json')
+  .action((id, opts) => {
+    try {
+      const engine = withEngine();
+      const { work, repositories } = engine.applyRepoScope(id);
+      printResult({ id: work.id, repositories, state: work.currentState }, !!opts.json);
       engine.ctx.store.close();
     } catch (e) {
       handleError(e);
