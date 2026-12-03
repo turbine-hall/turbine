@@ -5,6 +5,7 @@ import type { WorkStore } from '@turbine-hall/turbine-storage-sqlite';
 import { hasUncommittedChanges, headState, repoToplevel } from './git-read.js';
 import { HeadMovedError, contextFilesCurrent, ensureContextIgnored, writeContextFiles } from './render.js';
 import { buildSnapshot, diffSnapshots } from './snapshot.js';
+import { cliPackageVersion } from '../../paths.js';
 
 /**
  * Keeps the stored snapshot true to HEAD. A snapshot is only ever served if it was taken at
@@ -214,7 +215,7 @@ export async function understandProjectWithBrief(
     repoPath: projectRoot,
     snapshot: base.snapshot,
     brief: store.getBriefState(projectRoot),
-    cliVersion: '0.5.0',
+    cliVersion: cliPackageVersion(),
     projectName: briefOpts.config.project?.name ?? 'project',
   });
   return {

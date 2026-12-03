@@ -1,8 +1,19 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+let cachedCliPackageVersion: string | undefined;
+
+/** Semver of the installed `@turbine-hall/turbine-cli` package (from adjacent package.json). */
+export function cliPackageVersion(): string {
+  if (cachedCliPackageVersion) return cachedCliPackageVersion;
+  const pkgPath = join(resolve(here, '..'), 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
+  cachedCliPackageVersion = pkg.version?.trim() || '0.0.0';
+  return cachedCliPackageVersion;
+}
 
 /**
  * Directory the user ran the command from.

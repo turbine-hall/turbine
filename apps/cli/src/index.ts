@@ -28,7 +28,7 @@ import { Engine } from './engine/engine.js';
 import { initProject, openContext } from './engine/project.js';
 import { ensureBoard } from './board/launch.js';
 import { handleError, printResult } from './output.js';
-import { callerCwd, factoryRoot, findProjectRoot, resolveProjectPath } from './paths.js';
+import { callerCwd, cliPackageVersion, factoryRoot, findProjectRoot, resolveProjectPath } from './paths.js';
 import {
   CONFIRM_PRESENCE,
   HUMAN_PRESENCE,
@@ -72,7 +72,7 @@ function formatLaneMetric(name: string, value: LaneMetric): string {
 }
 
 const program = new Command();
-program.name('turbine').description('Turbine Hall CLI').version('0.5.0');
+program.name('turbine').description('Turbine Hall CLI').version(cliPackageVersion());
 
 function withEngine() {
   return new Engine(openContext());
