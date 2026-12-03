@@ -1,5 +1,11 @@
 # @turbine-hall/turbine-lineage-impact
 
+## 0.7.1
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.7.1
+
 ## 0.7.0
 
 ### Patch Changes
