@@ -1,5 +1,24 @@
 # @turbine-hall/turbine-cli
 
+## 0.7.2
+
+### Patch Changes
+
+- feat(cli): auto-create .turbine/.env on init and gate commands AT-759
+- @turbine-hall/turbine-adapter-git@0.7.2
+  - @turbine-hall/turbine-adapter-github@0.7.2
+  - @turbine-hall/turbine-adapter-jira@0.7.2
+  - @turbine-hall/turbine-adapter-tests@0.7.2
+  - @turbine-hall/turbine-contracts@0.7.2
+  - @turbine-hall/turbine-core@0.7.2
+  - @turbine-hall/turbine-evidence-contract@0.7.2
+  - @turbine-hall/turbine-executor@0.7.2
+  - @turbine-hall/turbine-lineage-impact@0.7.2
+  - @turbine-hall/turbine-models@0.7.2
+  - @turbine-hall/turbine-skills@0.7.2
+  - @turbine-hall/turbine-storage-sqlite@0.7.2
+  - @turbine-hall/turbine-tools@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
