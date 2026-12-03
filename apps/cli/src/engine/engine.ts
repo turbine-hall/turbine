@@ -94,6 +94,7 @@ import { renderPacket, trackFor, type PacketData } from './docs/render.js';
 import { GLOSSARY } from './docs/glossary.js';
 import { computeTrace, type TraceRow } from './docs/trace.js';
 import { checkLabel, inferCheckKind, runCommand, type CheckRun } from './checks.js';
+import { projectEnvStatus } from './env-file.js';
 import {
   LENS_INSTRUCTIONS,
   REVIEW_OUTPUT_CONTRACT,
@@ -6557,6 +6558,7 @@ export class Engine {
     const roles = loadRoles(this.ctx.factoryRoot);
     const skills = loadSkills(this.ctx.factoryRoot);
     const models = listModels();
+    const env = projectEnvStatus(this.ctx.config, this.ctx.paths.envPath);
     return {
       projectRoot: this.ctx.projectRoot,
       factoryRoot: this.ctx.factoryRoot,
@@ -6567,6 +6569,15 @@ export class Engine {
       models: models.map((m) => ({ id: m.id, provider: m.provider })),
       dbPath: this.ctx.paths.dbPath,
       dbExists: existsSync(this.ctx.paths.dbPath),
+      env: {
+        path: env.envPath,
+        ready: env.ready,
+        blockers: env.blockers,
+        liveModel: env.liveModel,
+        apiKeyOk: env.apiKeyOk,
+        githubEnabled: env.githubEnabled,
+        githubTokenOk: env.githubTokenOk,
+      },
     };
   }
 

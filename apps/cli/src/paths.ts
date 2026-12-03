@@ -64,6 +64,7 @@ export function projectPaths(projectRoot: string) {
     configPath: join(sf, 'project.yaml'),
     lockPath: join(sf, 'frameworks.lock.json'),
     gitignorePath: join(sf, '.gitignore'),
+    envPath: join(sf, '.env'),
     stateDir: join(sf, 'state'),
     dbPath: join(sf, 'state', 'engine.db'),
     artifactsDir: join(sf, 'state', 'artifacts'),

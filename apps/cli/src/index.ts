@@ -457,9 +457,17 @@ program
   .option('--json', 'JSON output')
   .action((opts) => {
     try {
-      const engine = withEngine();
-      printResult(engine.doctor(), !!opts.json);
+      const engine = new Engine(openContext(undefined, { strictEnv: false }));
+      const report = engine.doctor();
+      printResult(report, !!opts.json);
       engine.ctx.store.close();
+      const env = report.env;
+      if (env && !env.ready) {
+        process.stderr.write(
+          `Environment not ready:\n${env.blockers.map((b) => `  - ${b}`).join('\n')}\nEdit: ${env.path}\n`,
+        );
+        process.exitCode = 2;
+      }
     } catch (e) {
       handleError(e);
     }

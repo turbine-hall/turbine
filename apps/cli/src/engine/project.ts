@@ -11,6 +11,16 @@ import { WorkStore } from '@turbine-hall/turbine-storage-sqlite';
 import { callerCwd, factoryRoot, findProjectRoot, projectPaths, resolveProjectPath } from '../paths.js';
 import { installCursorGuard } from './agent-guard.js';
 import { GLOSSARY } from './docs/glossary.js';
+import {
+  assertProjectEnvReady,
+  ensureProjectEnvFile,
+  loadProjectDotEnv,
+} from './env-file.js';
+
+export type OpenContextOptions = {
+  /** When false, allow commands like doctor even if .turbine/.env is incomplete. Default true. */
+  strictEnv?: boolean;
+};
 
 export type EngineContext = {
   factoryRoot: string;
@@ -130,6 +140,10 @@ export function initProject(input: {
     created.push(paths.gitignorePath);
   }
 
+  if (ensureProjectEnvFile(paths.envPath)) {
+    created.push(paths.envPath);
+  }
+
   const howToPath = join(paths.sfDir, 'HOW_TO_DRIVE.md');
   const howToBody = [
     '# How to drive Turbine Hall',
@@ -158,6 +172,17 @@ export function initProject(input: {
     '```',
     '',
     'AI agents must not run approve / reject / waive / cancel. `.cursor/hooks.json` blocks them in Cursor.',
+    '',
+    '## Model API keys (`.turbine/.env`)',
+    '',
+    'On init, Turbine creates `.turbine/.env` with placeholders. Fill `OPENAI_API_KEY` before using a real model:',
+    '',
+    '```bash',
+    'turbine model add --provider openai --id gpt-4.1-mini',
+    'turbine doctor',
+    '```',
+    '',
+    'While you use **mock** models only, keys are optional. After switching to **openai-compatible**, Turbine blocks other commands until the key is set.',
     '',
     '## Before your first task: configure checks',
     '',
@@ -296,7 +321,7 @@ export function saveConfig(configPath: string, config: ProjectConfig): void {
   writeFileSync(configPath, stringifyYaml(parseProjectConfig(config)), 'utf8');
 }
 
-export function openContext(cwd = callerCwd()): EngineContext {
+export function openContext(cwd = callerCwd(), options?: OpenContextOptions): EngineContext {
   const projectRoot = findProjectRoot(cwd);
   if (!projectRoot) {
     throw err(
@@ -305,7 +330,11 @@ export function openContext(cwd = callerCwd()): EngineContext {
     );
   }
   const paths = projectPaths(projectRoot);
+  loadProjectDotEnv(paths.envPath);
   const config = loadConfig(paths.configPath);
+  if (options?.strictEnv !== false) {
+    assertProjectEnvReady(config, paths.envPath);
+  }
   const store = new WorkStore(paths.dbPath);
   return {
     factoryRoot: factoryRoot(),

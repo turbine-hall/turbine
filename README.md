@@ -246,12 +246,11 @@ turbine init --project /absolute/path/to/your-app
 
 The default model is an offline mock. To use a live model:
 
-```bash
-export OPENAI_API_KEY='sk-...'
-# optional, for proxies or Azure-compatible gateways:
-# export OPENAI_BASE_URL='https://api.openai.com/v1'
+`init` creates `.turbine/.env` (gitignored) with placeholders. Fill keys there (or export them in the shell — the CLI loads `.turbine/.env` on every command).
 
+```bash
 cd /path/to/your-app
+# edit .turbine/.env — set OPENAI_API_KEY=...
 turbine model add --provider openai --id gpt-4.1-mini
 turbine model test gpt-4.1-mini
 turbine doctor   # should show provider openai-compatible
