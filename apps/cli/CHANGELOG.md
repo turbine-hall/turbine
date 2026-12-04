@@ -1,5 +1,24 @@
 # @turbine-hall/turbine-cli
 
+## 0.7.3
+
+### Patch Changes
+
+- Render architect SPEC sections as human-readable markdown instead of JSON code fences.
+- @turbine-hall/turbine-adapter-git@0.7.3
+  - @turbine-hall/turbine-adapter-github@0.7.3
+  - @turbine-hall/turbine-adapter-jira@0.7.3
+  - @turbine-hall/turbine-adapter-tests@0.7.3
+  - @turbine-hall/turbine-contracts@0.7.3
+  - @turbine-hall/turbine-core@0.7.3
+  - @turbine-hall/turbine-evidence-contract@0.7.3
+  - @turbine-hall/turbine-executor@0.7.3
+  - @turbine-hall/turbine-lineage-impact@0.7.3
+  - @turbine-hall/turbine-models@0.7.3
+  - @turbine-hall/turbine-skills@0.7.3
+  - @turbine-hall/turbine-storage-sqlite@0.7.3
+  - @turbine-hall/turbine-tools@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes

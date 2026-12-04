@@ -1,5 +1,11 @@
 # @turbine-hall/turbine-evidence-contract
 
+## 0.7.3
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes
