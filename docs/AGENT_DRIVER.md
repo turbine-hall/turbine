@@ -33,7 +33,7 @@ turbine task next <id>
 | State | Who | Action |
 |---|---|---|
 | IMPORTED / ASSESSING | either | `sync` / assess |
-| NEEDS_CLARIFICATION / REQUIREMENTS_REVIEW | human | edit requirements / answer questions in `SPEC.md` → `sync` → human runs `turbine task approve` |
+| NEEDS_CLARIFICATION / REQUIREMENTS_REVIEW | human | edit requirements / answer questions in `SPEC.md` (every assessment asks at least 4) → `sync` → human runs `turbine task approve` |
 | REQUIREMENTS_APPROVED | either | `sync` → plan |
 | PLAN_REVIEW | human | read `PLAN.md` and `EXECUTIVE-SUMMARY.md` (fix CRITICAL items from `turbine task analyze`) → human runs `turbine task approve` |
 | PLAN_APPROVED | either | `sync` → execute handoff |

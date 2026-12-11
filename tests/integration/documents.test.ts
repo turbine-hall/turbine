@@ -28,6 +28,15 @@ async function assessed(engine: Engine, text = '# Export\n\nManagers with auth p
   return engine.ctx.store.getWork(work.id);
 }
 
+/** Assess, then answer every open question in SPEC.md the way a client does, so requirements can be approved. */
+async function answered(engine: Engine, dir: string) {
+  const work = await assessed(engine);
+  const p = packetPaths(dir, work.id);
+  writeFileSync(p.spec, read(p.spec).replace(/^(- \*\*Q\d+\*\*: .+)$/gm, '$1 → Answer: decided for test'));
+  await engine.syncFromMarkdown(work.id);
+  return engine.ctx.store.getWork(work.id);
+}
+
 describe('packet layout', () => {
   it('writes STATUS / SPEC / REVIEW with no inline JSON, a gate diagram, labelled context and raw data in evidence/', async () => {
     const dir = tempProject('turbine-docs-', dirs);
@@ -39,7 +48,11 @@ describe('packet layout', () => {
     const status = read(p.status);
     const spec = read(p.spec);
     expect(status).toMatch(/```mermaid\nflowchart LR/);
-    expect(status).toContain('Waiting on you: approve the requirements');
+    // Every assessment asks the client at least 4 questions, so a fresh task waits on answers, not on approval.
+    expect(status).toContain('Waiting on answers to open questions');
+    expect(work.currentState).toBe('NEEDS_CLARIFICATION');
+    expect(work.unknowns.length).toBeGreaterThanOrEqual(4);
+    work.unknowns.forEach((q, i) => expect(spec).toContain(`- **Q${i + 1}**: ${q}`));
     expect(spec).toContain('## Original request');
     expect(spec.indexOf('## Original request')).toBeLessThan(spec.indexOf('## Requirements'));
     expect(spec.indexOf('## Requirements')).toBeLessThan(spec.indexOf('## Context'));
@@ -137,11 +150,15 @@ describe('editing SPEC.md', () => {
   it('syncs requirement edits and answered questions; approval refuses unsynced edits', async () => {
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const work = await assessed(engine, '# Export\n\nExport leave requests as CSV.'); // mock leaves an open question
-    expect(work.unknowns.length).toBe(1);
+    // The mock asks one question; the other three come from the standard list.
+    const work = await assessed(engine, '# Export\n\nExport leave requests as CSV.');
+    expect(work.unknowns.length).toBe(4);
+    expect(work.unknowns[0]).toBe('Who is authorized to perform this action?');
+    expect(new Set(work.unknowns).size).toBe(4);
     const p = packetPaths(dir, work.id);
     let md = read(p.spec);
     md = md.replace(/(- \*\*Q1\*\*: .+)/, '$1 → Answer: Only managers of the team')
+      .replace(/^(- \*\*Q[234]\*\*: .+)$/gm, '$1 → Answer: decided for test')
       .replace(/- \*\*FR-002\*\* \(P1, behavioral\): (.+)/, '- **FR-002** (P0, behavioral): $1');
     writeFileSync(p.spec, md);
     // Not synced yet → approval refused
@@ -178,7 +195,7 @@ describe('editing SPEC.md', () => {
   it('a [NEEDS CLARIFICATION] marker is CRITICAL and blocks requirements approval', async () => {
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const work = await assessed(engine);
+    const work = await answered(engine, dir); // questions answered: the only thing left blocking approval is the problem under test
     const p = packetPaths(dir, work.id);
     writeFileSync(p.spec, read(p.spec).replace(/(- \*\*FR-002\*\* \(P1, behavioral\): )(.+)/, '$1$2 [NEEDS CLARIFICATION: which error code?]'));
     await engine.syncFromMarkdown(work.id);
@@ -191,11 +208,89 @@ describe('editing SPEC.md', () => {
   it('broken document structure is a lint error that blocks approval', async () => {
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const work = await assessed(engine);
+    const work = await answered(engine, dir); // questions answered: the only thing left blocking approval is the problem under test
     const p = packetPaths(dir, work.id);
     writeFileSync(p.review, read(p.review).replace('## 2. Traceability', '## Trace'));
     expect(engine.lintWork(work.id).some((i) => i.level === 'error' && /Traceability/.test(i.message))).toBe(true);
     expect(() => approve(engine, work.id)).toThrow(/documents are broken/);
+    engine.ctx.store.close();
+  });
+});
+
+describe('client questions', () => {
+  const asking = (id: string, unknowns: string[]): ModelAdapter => ({
+    id,
+    provider: 'mock',
+    capabilities: { text: true, structuredOutput: true, toolCalling: false },
+    async run(req) {
+      if (req.schemaId === 'assessment') {
+        expect(req.prompt).toContain('- unknowns: at least 4 questions for the client about the requirement.');
+        return { content: { facts: [], assumptions: [], unknowns, proposedAcceptanceCriteria: [] } };
+      }
+      if (req.schemaId !== 'specification') return { content: {} };
+      return {
+        content: {
+          summary: 'Export',
+          requirements: [{ id: 'FR-001', priority: 'P0', kind: 'behavioral', statement: 'WHEN a manager exports THE SYSTEM SHALL return a CSV' }],
+        },
+      };
+    },
+  });
+  const assessedEvent = (engine: Engine, id: string) =>
+    engine.ctx.store.listEvents(id).find((e) => e.type === 'requirements.assessed')!.payload as { standardQuestions: string[] };
+
+  it('keeps the questions the model wrote when it asks 4 or more, and adds none', async () => {
+    const asked = [
+      'Which columns does the CSV contain?',
+      'Which date range is exported by default?',
+      'May a manager export another team?',
+      'Is there a row limit per export?',
+      'Should exports be logged for audit?',
+    ];
+    registerModel(asking('asks-five', asked));
+    const dir = tempProject('turbine-docs-', dirs);
+    const engine = new Engine(openContext(dir));
+    engine.ctx.config.models.profiles.analysis = { provider: 'mock', model: 'asks-five', maxOutputTokens: 4000 };
+    const work = engine.createTask({ title: 'Export leave CSV', text: '# Export\n\nExport leave requests as CSV.', type: 'feature' });
+    await engine.syncFromMarkdown(work.id);
+    expect(engine.ctx.store.getWork(work.id).unknowns).toEqual(asked);
+    expect(assessedEvent(engine, work.id).standardQuestions).toEqual([]);
+    expect(read(packetPaths(dir, work.id).status)).not.toContain('standard ones');
+    engine.ctx.store.close();
+  });
+
+  it('fills up to 4 when the model asks fewer, keeps its questions first, and records which ones were added', async () => {
+    const asked = ['Which columns does the CSV contain?', 'Who may export (which roles)?'];
+    registerModel(asking('asks-two', asked));
+    const dir = tempProject('turbine-docs-', dirs);
+    const engine = new Engine(openContext(dir));
+    engine.ctx.config.models.profiles.analysis = { provider: 'mock', model: 'asks-two', maxOutputTokens: 4000 };
+    const work = engine.createTask({ title: 'Export leave CSV', text: '# Export\n\nExport leave requests as CSV.', type: 'feature' });
+    const res = await engine.syncFromMarkdown(work.id);
+    const after = engine.ctx.store.getWork(work.id);
+    expect(res.work.currentState).toBe('NEEDS_CLARIFICATION');
+    expect(after.unknowns).toHaveLength(4);
+    expect(after.unknowns.slice(0, 2)).toEqual(asked);
+    const added = assessedEvent(engine, work.id).standardQuestions;
+    expect(added).toEqual(after.unknowns.slice(2));
+    // "Who may export (which roles)?" is already asked, so the standard roles question is not added on top.
+    expect(added.some((q) => /roles or permissions/.test(q))).toBe(false);
+    const p = packetPaths(dir, work.id);
+    expect(read(p.status)).toContain('2 of the open questions are standard ones: the assessment asked fewer than 4.');
+    for (const q of after.unknowns) expect(read(p.spec)).toContain(q);
+    engine.ctx.store.close();
+  });
+
+  it('asks bug questions for a bug', async () => {
+    registerModel(asking('asks-none', []));
+    const dir = tempProject('turbine-docs-', dirs);
+    const engine = new Engine(openContext(dir));
+    engine.ctx.config.models.profiles.analysis = { provider: 'mock', model: 'asks-none', maxOutputTokens: 4000 };
+    const work = engine.createTask({ title: 'Export crashes', text: '# Bug\n\nExport crashes on empty teams.', type: 'bug' });
+    await engine.syncFromMarkdown(work.id);
+    const after = engine.ctx.store.getWork(work.id);
+    expect(after.unknowns).toHaveLength(4);
+    expect(after.unknowns[0]).toMatch(/steps to reproduce/);
     engine.ctx.store.close();
   });
 });
@@ -272,7 +367,7 @@ describe('plan analysis', () => {
     registerModel(gappy);
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const work = await assessed(engine);
+    const work = await answered(engine, dir);
     approve(engine, work.id);
     engine.ctx.config.models.profiles.analysis = { provider: 'mock', model: 'gappy-planner', maxOutputTokens: 4000 };
     await engine.syncFromMarkdown(work.id); // plan
@@ -285,8 +380,8 @@ describe('plan analysis', () => {
 });
 
 describe('traceability, gate and acceptance checklist', () => {
-  async function toReview(engine: Engine, withTest: boolean) {
-    const work = await assessed(engine);
+  async function toReview(engine: Engine, dir: string, withTest: boolean) {
+    const work = await answered(engine, dir);
     approve(engine, work.id); // requirements
     await engine.syncFromMarkdown(work.id); // plan
     approve(engine, work.id); // plan
@@ -304,7 +399,7 @@ describe('traceability, gate and acceptance checklist', () => {
   it('linked test + passing checks = FULL; acceptance needs every P0 ticked with an observation', async () => {
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const { id } = await toReview(engine, true);
+    const { id } = await toReview(engine, dir, true);
     const trace = engine.traceFor(id);
     expect(trace.map((t) => t.status)).toEqual(['FULL', 'FULL']);
     const p = packetPaths(dir, id);
@@ -328,7 +423,7 @@ describe('traceability, gate and acceptance checklist', () => {
   it('without a linked test the P0 is PARTIAL and the gate is CONCERNS (not FAIL)', async () => {
     const dir = tempProject('turbine-docs-', dirs);
     const engine = new Engine(openContext(dir));
-    const { id } = await toReview(engine, false);
+    const { id } = await toReview(engine, dir, false);
     expect(engine.traceFor(id)[0]!.status).toBe('PARTIAL');
     const gate = engine.gateDecision(id, ['obl_manual_sqa']);
     expect(gate.decision).toBe('CONCERNS');

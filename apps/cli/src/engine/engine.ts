@@ -137,6 +137,7 @@ import {
   repoScopePacketPath,
 } from './repo-scope.js';
 import { saveConfig } from './project.js';
+import { MIN_CLIENT_QUESTIONS, standardQuestionsToAdd } from './client-questions.js';
 import {
   collectProjectEvidence,
   isDeferredEngineeringUnknown,
@@ -1449,7 +1450,7 @@ export class Engine {
       '## RULES',
       '- Put PROJECT_EVIDENCE items in facts, never in assumptions.',
       '- assumptions: only gaps not in REQUEST and not observable in PROJECT_EVIDENCE.',
-      '- unknowns: ONLY human product/policy decisions that block writing requirements.',
+      `- unknowns: at least ${MIN_CLIENT_QUESTIONS} questions for the client about the requirement. Each is a product/policy decision only a human can make, on a different topic, answerable in a sentence or two.`,
       '- Do NOT list engineering discovery as unknowns (current versions, npm latest lookup, whether typecheck will pass, whether @types need bumps, whether code must change) — those belong in plan/execute.',
     ].join('\n');
     const result = await this.runAsRole({
@@ -1559,7 +1560,14 @@ export class Engine {
       repoUnknown && !blockingUnknowns.includes(repoUnknown)
         ? [...blockingUnknowns, repoUnknown]
         : [...blockingUnknowns];
-    const unknownsList = [...unknownsBase, ...archOpen.filter((q) => !unknownsBase.includes(q))];
+    const askedList = [...unknownsBase, ...archOpen.filter((q) => !unknownsBase.includes(q))];
+    // The client always gets a minimum number of questions. When the model asked fewer, the rest come from the
+    // standard checklist for this kind of work (the repo-scope prompt is tooling, not a client question).
+    const standardQuestions = standardQuestionsToAdd(
+      work.type,
+      askedList.filter((q) => q !== repoUnknown),
+    );
+    const unknownsList = [...askedList, ...standardQuestions];
     const hasCriticalUnknowns = unknownsList.length > 0;
 
     const normalizedSpec = {
@@ -1622,7 +1630,7 @@ export class Engine {
       this.ctx.store.appendEvent({
         workId: work.id,
         type: 'requirements.assessed',
-        payload: { assessmentArtifactId: assessmentArt.id, specArtifactId: specArt.id, roles },
+        payload: { assessmentArtifactId: assessmentArt.id, specArtifactId: specArt.id, roles, standardQuestions },
       });
       this.ctx.store.appendEvent({
         workId: work.id,
@@ -1660,6 +1668,9 @@ export class Engine {
     this.render(work.id, [
         ...work.unknowns.map((u) => `Open question (blocks approval): ${u}`),
         ...deferredUnknowns.map((u: string) => `Deferred (plan/execute): ${u}`),
+        ...(standardQuestions.length
+          ? [`${standardQuestions.length} of the open questions are standard ones: the assessment asked fewer than ${MIN_CLIENT_QUESTIONS}.`]
+          : []),
         `Assessed: ${work.acceptanceCriteria.length} requirement(s), ${work.unknowns.length} open question(s).`,
       ]);
 
