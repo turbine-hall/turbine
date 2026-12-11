@@ -1,5 +1,12 @@
 # @turbine-hall/turbine-adapter-github
 
+## 0.8.0
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.8.0
+  - @turbine-hall/turbine-tools@0.8.0
+
 ## 0.7.3
 
 ### Patch Changes
