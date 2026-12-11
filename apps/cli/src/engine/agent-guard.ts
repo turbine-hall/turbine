@@ -77,7 +77,7 @@ process.stdin.on('end', () => {
   try {
     command = String(JSON.parse(input || '{}').command || '');
   } catch {
-    command = '';
+    // Input is not JSON: there is no command to check, so it stays empty and is allowed.
   }
   const mediated = (seg) =>
     /(^|[\\s;&|])task\\s+(approve|reject)\\b/i.test(seg) &&
