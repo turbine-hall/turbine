@@ -10,6 +10,7 @@ import {
 import { WorkStore } from '@turbine-hall/turbine-storage-sqlite';
 import { callerCwd, factoryRoot, findProjectRoot, projectPaths, resolveProjectPath } from '../paths.js';
 import { installCursorGuard } from './agent-guard.js';
+import { CURSOR_RULE } from './docs/cursor-rule.js';
 import { GLOSSARY } from './docs/glossary.js';
 import {
   assertProjectEnvReady,
@@ -160,6 +161,14 @@ export function initProject(input: {
     'turbine task sync <work-id>',
     'turbine task next <work-id>',
     '```',
+    '',
+    '## Cursor rule (copy and paste)',
+    '',
+    'To drive one task per chat in Cursor, create `.cursor/rules/turbine.mdc` in this project and paste everything inside the block below. If `turbine init` printed a different board URL, change it in the rule.',
+    '',
+    '````markdown',
+    CURSOR_RULE,
+    '````',
     '',
     '## Human decisions (humans only)',
     '',

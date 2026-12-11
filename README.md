@@ -262,7 +262,7 @@ Live models power assess, plan, review and implementation notes. `turbine task e
 
 ### Driving Turbine with an AI agent
 
-Point your agent (Cursor, Claude Code, etc.) at [docs/AGENT_DRIVER.md](docs/AGENT_DRIVER.md) and the `.turbine/HOW_TO_DRIVE.md` file that `turbine init` writes. The agent runs `next` and `sync`, writes code in the worktree, and stops whenever a human decision is needed.
+Point your agent (Cursor, Claude Code, etc.) at [docs/AGENT_DRIVER.md](docs/AGENT_DRIVER.md) and the `.turbine/HOW_TO_DRIVE.md` file that `turbine init` writes. The agent runs `next` and `sync`, writes code in the worktree, and stops whenever a human decision is needed. `HOW_TO_DRIVE.md` also holds a ready-made Cursor rule: paste it into `.cursor/rules/turbine.mdc` and one chat drives one task.
 
 ---
 
