@@ -1,5 +1,29 @@
 # @turbine-hall/turbine-cli
 
+## 0.8.0
+
+### Minor Changes
+
+- d678bdc: `.turbine/HOW_TO_DRIVE.md` now includes a Cursor rule to paste into `.cursor/rules/turbine.mdc`.
+- d678bdc: Every assessment now asks the client at least 4 open questions about the requirement. When the model asks fewer, Turbine adds standard questions for that kind of work (feature, bug, maintenance), so a new task always waits in `NEEDS_CLARIFICATION` until the questions in `SPEC.md` are answered.
+
+### Patch Changes
+
+- d678bdc: The Cursor guard hook that `turbine init` installs (`.cursor/hooks/turbine-guard.mjs`) no longer fails ESLint's `no-useless-assignment` rule. Re-run `turbine init` to update an existing project.
+- @turbine-hall/turbine-adapter-git@0.8.0
+  - @turbine-hall/turbine-adapter-github@0.8.0
+  - @turbine-hall/turbine-adapter-jira@0.8.0
+  - @turbine-hall/turbine-adapter-tests@0.8.0
+  - @turbine-hall/turbine-contracts@0.8.0
+  - @turbine-hall/turbine-core@0.8.0
+  - @turbine-hall/turbine-evidence-contract@0.8.0
+  - @turbine-hall/turbine-executor@0.8.0
+  - @turbine-hall/turbine-lineage-impact@0.8.0
+  - @turbine-hall/turbine-models@0.8.0
+  - @turbine-hall/turbine-skills@0.8.0
+  - @turbine-hall/turbine-storage-sqlite@0.8.0
+  - @turbine-hall/turbine-tools@0.8.0
+
 ## 0.7.3
 
 ### Patch Changes
