@@ -8,7 +8,7 @@ Full Turbine Hall task lifecycle, including the **task-decomposer** step that ru
 flowchart TD
   start([Create task]) --> assess[Assess / sync]
   assess --> needsQ{Open questions?}
-  needsQ -->|yes| clarify[NEEDS_CLARIFICATION]
+  needsQ -->|"yes (first assess: always, at least 4)"| clarify[NEEDS_CLARIFICATION]
   clarify --> editSpec[Edit SPEC.md answers]
   editSpec --> assess
   needsQ -->|no| reqReview[REQUIREMENTS_REVIEW]
@@ -84,8 +84,7 @@ sequenceDiagram
 stateDiagram-v2
   [*] --> IMPORTED: task create
   IMPORTED --> ASSESSING: assess
-  ASSESSING --> NEEDS_CLARIFICATION: open questions
-  ASSESSING --> REQUIREMENTS_REVIEW: ready
+  ASSESSING --> NEEDS_CLARIFICATION: at least 4 client questions
   NEEDS_CLARIFICATION --> REQUIREMENTS_REVIEW: answers + sync
   REQUIREMENTS_REVIEW --> REQUIREMENTS_APPROVED: approve
   REQUIREMENTS_APPROVED --> PLANNING: plan

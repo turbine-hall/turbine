@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUARD_SCRIPT_PATH, installCursorGuard, isHumanOnlyCommand } from '../../apps/cli/src/engine/agent-guard.js';
+import js from '@eslint/js';
+import { Linter } from 'eslint';
+import { GUARD_SCRIPT_PATH, guardScriptSource, installCursorGuard, isHumanOnlyCommand } from '../../apps/cli/src/engine/agent-guard.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -71,5 +73,17 @@ describe('agent guard', () => {
       );
     for (const c of blocked) expect(run(c).permission, c).toBe('deny');
     for (const c of allowed) expect(run(c).permission, c).toBe('allow');
+
+    // Input that is not JSON carries no command, so there is nothing to block.
+    const notJson = spawnSync('node', [GUARD_SCRIPT_PATH], { cwd: dir, input: 'not json', encoding: 'utf8' });
+    expect(JSON.parse(notJson.stdout).permission).toBe('allow');
+  });
+
+  it('the installed hook script is lint-clean, so `eslint .` still passes in a project after `turbine init`', () => {
+    const messages = new Linter().verify(guardScriptSource(), [
+      js.configs.recommended,
+      { languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { process: 'readonly' } } },
+    ]);
+    expect(messages.map((m) => `${m.line}:${m.column} ${m.ruleId}: ${m.message}`)).toEqual([]);
   });
 });
