@@ -43,7 +43,7 @@ describe('packet layout', () => {
     const engine = new Engine(openContext(dir));
     const work = await assessed(engine);
     const p = packetPaths(dir, work.id);
-    for (const f of [p.status, p.spec, p.review]) expect(existsSync(f)).toBe(true);
+    for (const f of [p.status, p.spec, p.review, p.changes]) expect(existsSync(f)).toBe(true);
     expect(existsSync(join(p.evidenceDir, 'spec.json'))).toBe(true);
     const status = read(p.status);
     const spec = read(p.spec);
@@ -417,6 +417,13 @@ describe('traceability, gate and acceptance checklist', () => {
     const res = approve(engine, id);
     expect(res.work.currentState).toBe('ACCEPTED');
     expect(engine.gateDecision(id).decision).toBe('PASS');
+    const changes = read(packetPaths(dir, id).changes);
+    expect(changes).toMatch(/# Changes —/);
+    expect(changes).toMatch(/## Files/);
+    expect(changes).toMatch(/src\/export\.js/);
+    expect(changes).toContain('## Database architecture');
+    expect(existsSync(join(packetPaths(dir, id).evidenceDir, 'schema.json'))).toBe(true);
+    expect(read(packetPaths(dir, id).status)).toContain('CHANGES.md');
     engine.ctx.store.close();
   });
 

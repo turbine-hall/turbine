@@ -91,6 +91,7 @@ import {
   normalizeSpec,
 } from './docs/normalize.js';
 import { renderPacket, trackFor, type PacketData } from './docs/render.js';
+import { schemaDiffForPacket } from './docs/render-changes.js';
 import { GLOSSARY } from './docs/glossary.js';
 import { computeTrace, type TraceRow } from './docs/trace.js';
 import { checkLabel, inferCheckKind, runCommand, type CheckRun } from './checks.js';
@@ -4056,6 +4057,7 @@ export class Engine {
       }
     }
     const changeFacts = implemented ? this.factsFor(work.id, repos) : [];
+    const schemaDiff = schemaDiffForPacket(repos, changeFacts, implemented);
     let gate: PacketData['gate'];
     try {
       gate = implemented ? this.gateDecision(work.id) : undefined;
@@ -4083,6 +4085,7 @@ export class Engine {
       ['spec.json', spec?.content],
       ['plan.json', plan?.content],
       ['change.json', implemented ? { repos, facts: changeFacts } : undefined],
+      ['schema.json', implemented ? schemaDiff : undefined],
       ['review.json', review?.content],
       ['dual-reviews.json', dualReviews.length ? dualReviews : undefined],
       ['checks.json', report?.content],
@@ -4136,6 +4139,7 @@ export class Engine {
       changeSetId: cs,
       implemented,
       changeFacts,
+      schemaDiff,
       review: review?.content,
       dualReviews,
       runs: report && report.content.changeSetId === cs ? report.content.runs : undefined,

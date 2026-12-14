@@ -47,10 +47,16 @@ describe('G3: implementation is captured from git', () => {
     expect(git(wt, 'status', '--porcelain').stdout.trim()).toBe(''); // clean: no handoff file
     commitIn(wt, 'src/upload.js', 'export const upload = () => 1;\n');
     await engine.syncFromMarkdown(id);
-    const report = readFileSync(packetPaths(dir, id).changeReport, 'utf8');
+    const paths = packetPaths(dir, id);
+    const report = readFileSync(paths.changeReport, 'utf8');
     expect(report).toContain('`src/upload.js`');
     expect(report).toContain('nothing in this section is written by an AI');
     expect(report).toContain('Test files changed: **none**');
+    expect(report).toContain('[CHANGES.md](CHANGES.md)');
+    const changes = readFileSync(paths.changes, 'utf8');
+    expect(changes).toContain('`src/upload.js`');
+    expect(changes).toContain('nothing in this file is written by an AI');
+    expect(changes).toContain('DB schema: **none**');
     engine.ctx.store.close();
   });
 
