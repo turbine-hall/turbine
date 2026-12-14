@@ -10,7 +10,8 @@ Short definitions for the words used in task documents.
 | **SPEC.md** | What must be true when the task is done (requirements), open questions, and context. Links to the plan docs. |
 | **PLAN.md** | Detailed implementation plan: architecture, data model, interfaces, steps, tests, risks, coding-agent token estimate. |
 | **EXECUTIVE-SUMMARY.md** | Short high-level plan narrative plus Mermaid diagrams of the change. |
-| **REVIEW.md** | What actually changed (from git), traceability, AI review, check results, and the acceptance checklist. |
+| **CHANGES.md** | Every file in the change set, plus object-level DB architecture adds/removes/modifies (from git, never AI). |
+| **REVIEW.md** | Summary of what changed (from git), traceability, AI review, check results, and the acceptance checklist. |
 | **evidence/** | Raw data (JSON, logs) behind the documents. You rarely need it. |
 | **Coding-agent token estimate** | Heuristic budget for the coding agent (\`confidence: estimated\`). Not billed cost and not this planning call's usage. |
 | **Requirement (FR-001)** | One checkable rule, ideally "WHEN … THE SYSTEM SHALL …". |

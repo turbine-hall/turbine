@@ -20,6 +20,8 @@ import type { AnalysisFinding } from './analyze.js';
 import type { Fact, NormalizedPlan, NormalizedSpec } from './normalize.js';
 import type { TraceRow } from './trace.js';
 import { renderArchitectBlock } from './render-architect.js';
+import { renderChanges, schemaDiffForPacket } from './render-changes.js';
+import type { SchemaDiff } from './schema-diff.js';
 import { changeMap, gateFlow, userFlowDiagram } from './visuals.js';
 
 /** Size of the paperwork scales with the work (BMad-style tracks). Gates do not change. */
@@ -53,6 +55,8 @@ export type PacketData = {
   changeSetId?: string;
   implemented: boolean;
   changeFacts: RepoFacts[];
+  /** Object-level DB architecture changes for CHANGES.md / evidence/schema.json. */
+  schemaDiff?: SchemaDiff;
   review?: ReviewResult;
   dualReviews?: ReviewResult[];
   runs?: CheckRun[];
@@ -242,6 +246,7 @@ export function renderStatus(d: PacketData): string {
           '- [EXECUTIVE-SUMMARY.md](EXECUTIVE-SUMMARY.md) — high-level plan narrative and diagrams',
         ]
       : []),
+    '- [CHANGES.md](CHANGES.md) — files touched and object-level DB architecture changes (from git)',
     '- [REVIEW.md](REVIEW.md) — what changed, traceability, AI review, checks, acceptance',
     ...(d.contextFile
       ? ['- [CONTEXT.md](CONTEXT.md) — files that may matter to this task, each with a checkable reason (a selection, not a complete list)']
@@ -378,12 +383,25 @@ export function renderReview(d: PacketData, previousChecks: AcceptanceCheck[]): 
   const w = d.work;
   const lines = [`# Review — ${w.title}`, '', `\`${w.id}\` · change set \`${short(d.changeSetId)}\` · state \`${w.currentState}\``];
 
-  // 1. What changed
+  // 1. What changed (summary; full inventory + DB objects live in CHANGES.md)
   lines.push('', '## 1. What changed', '');
   if (!d.implemented) {
     lines.push('_Nothing committed yet. This section is filled from git once code is committed in the worktree._');
   } else {
-    lines.push('> Read from git — nothing in this section is written by an AI.', '', '| Repo | Base → Head | Files | +/- |', '|---|---|---|---|');
+    const fileCount = d.changeFacts.reduce((n, f) => n + f.files.length, 0);
+    const schema = d.schemaDiff ?? { changes: [], unparsed: [] };
+    const dbAdded = schema.changes.filter((c) => c.action === 'added').length;
+    const dbRemoved = schema.changes.filter((c) => c.action === 'removed').length;
+    const dbModified = schema.changes.filter((c) => c.action === 'modified').length;
+    lines.push(
+      '> Read from git — nothing in this section is written by an AI. Full file list and object-level DB changes: [CHANGES.md](CHANGES.md).',
+      '',
+      `| Files | ${fileCount} |`,
+      `| DB objects | ${schema.changes.length ? `${dbAdded} added · ${dbRemoved} removed · ${dbModified} modified` : 'none'} |`,
+      '',
+      '| Repo | Base → Head | Files | +/- |',
+      '|---|---|---|---|',
+    );
     for (const r of d.repos) {
       const f = d.changeFacts.find((x) => x.repo === r.name);
       lines.push(`| ${r.name} | \`${short(r.baseCommit)}\` → \`${short(r.headCommit)}\` | ${f?.files.length ?? 0} | ${f ? `+${f.insertions} / -${f.deletions}` : '—'} |`);
@@ -391,9 +409,9 @@ export function renderReview(d: PacketData, previousChecks: AcceptanceCheck[]): 
     const map = changeMap(d.changeFacts);
     if (map) lines.push('', map);
     for (const f of d.changeFacts.filter((x) => x.files.length)) {
-      lines.push('', `**${f.repo}**`, '', '| Change | File |', '|---|---|');
+      lines.push('', `**${f.repo}** _(first 30; see [CHANGES.md](CHANGES.md) for the full list)_`, '', '| Change | File |', '|---|---|');
       for (const file of f.files.slice(0, 30)) lines.push(`| ${FILE_STATUS[file.status[0] ?? ''] ?? file.status} | \`${file.path}\` |`);
-      if (f.files.length > 30) lines.push(`| … | ${f.files.length - 30} more — see evidence/change.json |`);
+      if (f.files.length > 30) lines.push(`| … | ${f.files.length - 30} more — see [CHANGES.md](CHANGES.md) |`);
       const deps = f.dependencies;
       lines.push('');
       for (const x of deps.added) lines.push(`- ➕ dependency \`${x.name}@${x.to}\` (${x.section})`);
@@ -632,11 +650,12 @@ export function renderExecutiveSummary(d: PacketData): string {
   return lines.join('\n');
 }
 
-/** Write STATUS.md, SPEC.md, PLAN.md, EXECUTIVE-SUMMARY.md and REVIEW.md (preserving the human's acceptance checklist). */
+/** Write STATUS.md, SPEC.md, PLAN.md, EXECUTIVE-SUMMARY.md, CHANGES.md and REVIEW.md (preserving the human's acceptance checklist). */
 export function renderPacket(d: PacketData): {
   status: string;
   spec: string;
   review: string;
+  changes: string;
   planDoc?: string;
   executiveSummary?: string;
   migrated: string[];
@@ -644,12 +663,22 @@ export function renderPacket(d: PacketData): {
   const paths = packetPaths(d.projectRoot, d.work.id);
   const migrated = migrateLegacyPacket(paths);
   const previous = existsSync(paths.review) ? parseAcceptanceChecklist(readPacketFile(paths.review) ?? '') : [];
+  const schemaDiff = d.schemaDiff ?? schemaDiffForPacket(d.repos, d.changeFacts, d.implemented);
   const status = renderStatus(d);
   const spec = renderSpec(d);
-  const review = renderReview(d, previous);
+  const review = renderReview({ ...d, schemaDiff }, previous);
+  const changes = renderChanges({
+    work: d.work,
+    repos: d.repos,
+    changeFacts: d.changeFacts,
+    changeSetId: d.changeSetId,
+    implemented: d.implemented,
+    schemaDiff,
+  });
   writeFile(paths.status, status);
   writeFile(paths.spec, spec);
   writeFile(paths.review, review);
+  writeFile(paths.changes, changes);
   let planDoc: string | undefined;
   let executiveSummary: string | undefined;
   if (d.plan) {
@@ -658,5 +687,5 @@ export function renderPacket(d: PacketData): {
     writeFile(paths.planDoc, planDoc);
     writeFile(paths.executiveSummary, executiveSummary);
   }
-  return { status, spec, review, planDoc, executiveSummary, migrated };
+  return { status, spec, review, changes, planDoc, executiveSummary, migrated };
 }

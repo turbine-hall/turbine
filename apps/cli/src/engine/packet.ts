@@ -10,7 +10,8 @@ import { writeAtomic } from './context/render.js';
  *     SPEC.md                — requirements, open questions, context (humans edit requirements here)
  *     PLAN.md                — detailed implementation plan (generated from the plan artifact)
  *     EXECUTIVE-SUMMARY.md   — high-level plan narrative + Mermaid diagrams
- *     REVIEW.md              — what changed (git), traceability, AI review, checks, acceptance checklist
+ *     REVIEW.md              — what changed (git summary), traceability, AI review, checks, acceptance checklist
+ *     CHANGES.md             — file inventory + object-level DB architecture changes (from git; never AI)
  *     CONTEXT.md             — the files relevant to the task and why (generated from the store; "## Agent notes" kept)
  *     evidence/              — raw JSON and logs (never inlined in the documents above)
  *
@@ -22,6 +23,8 @@ export type PacketPaths = {
   status: string;
   spec: string;
   review: string;
+  /** File inventory + DB architecture changes (generated from git). */
+  changes: string;
   /** Detailed plan document (generated). */
   planDoc: string;
   /** Executive summary + diagrams (generated). */
@@ -48,6 +51,7 @@ export function packetPaths(projectRoot: string, workId: string): PacketPaths {
   const status = join(dir, 'STATUS.md');
   const spec = join(dir, 'SPEC.md');
   const review = join(dir, 'REVIEW.md');
+  const changes = join(dir, 'CHANGES.md');
   const planDoc = join(dir, 'PLAN.md');
   const executiveSummary = join(dir, 'EXECUTIVE-SUMMARY.md');
   return {
@@ -55,6 +59,7 @@ export function packetPaths(projectRoot: string, workId: string): PacketPaths {
     status,
     spec,
     review,
+    changes,
     planDoc,
     executiveSummary,
     context: join(dir, 'CONTEXT.md'),
