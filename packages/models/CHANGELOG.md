@@ -1,5 +1,11 @@
 # @turbine-hall/turbine-models
 
+## 0.9.0
+
+### Patch Changes
+
+- @turbine-hall/turbine-contracts@0.9.0
+
 ## 0.8.0
 
 ### Patch Changes

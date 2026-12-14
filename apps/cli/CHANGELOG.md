@@ -1,5 +1,27 @@
 # @turbine-hall/turbine-cli
 
+## 0.9.0
+
+### Minor Changes
+
+- 5f6519e: Each task packet now includes `CHANGES.md`: every file in the change set (with counts) and object-level database architecture adds, removes and modifies for Prisma, SQL migrations, TypeORM entities, Drizzle, Sequelize and Knex, with raw data in `evidence/schema.json`.
+
+### Patch Changes
+
+- @turbine-hall/turbine-adapter-git@0.9.0
+  - @turbine-hall/turbine-adapter-github@0.9.0
+  - @turbine-hall/turbine-adapter-jira@0.9.0
+  - @turbine-hall/turbine-adapter-tests@0.9.0
+  - @turbine-hall/turbine-contracts@0.9.0
+  - @turbine-hall/turbine-core@0.9.0
+  - @turbine-hall/turbine-evidence-contract@0.9.0
+  - @turbine-hall/turbine-executor@0.9.0
+  - @turbine-hall/turbine-lineage-impact@0.9.0
+  - @turbine-hall/turbine-models@0.9.0
+  - @turbine-hall/turbine-skills@0.9.0
+  - @turbine-hall/turbine-storage-sqlite@0.9.0
+  - @turbine-hall/turbine-tools@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes

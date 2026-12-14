@@ -1,6 +1,6 @@
 {
   "name": "@turbine-hall/turbine-cli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Turbine Hall CLI — governed human/AI software workflow",
   "type": "module",
   "bin": {
